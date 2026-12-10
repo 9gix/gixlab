@@ -154,12 +154,16 @@ function fillTextMultiLine(context, text, x, y, maxWidth, lineHeight) {
   text.split("\\n").forEach((paragraph) => {
     y = wrapText(context, paragraph, x, y, maxWidth, lineHeight) + lineHeight;
   });
+  return y;
+}
+
+function getMessageFontSize() {
+  const ratio = 70 / 1000;
+  return (0.5 * canvas.height + 0.5 * canvas.width) * ratio;
 }
 
 function getFont() {
-  const ratio = 70 / 1000;
-  const size = (0.5 * canvas.height + 0.5 * canvas.width) * ratio;
-  return "700 " + (size | 0) + "px 'Mountains of Christmas', Papyrus, 'Brush Script MT', cursive";
+  return "700 " + (getMessageFontSize() | 0) + "px 'Mountains of Christmas', Papyrus, 'Brush Script MT', cursive";
 }
 
 function getLineHeight() {
@@ -173,7 +177,13 @@ function drawMessage(c) {
   c.font = getURLParameter("font") || getFont();
   c.fillStyle = "rgba(232,238,255,0.92)";
   c.textAlign = "left";
-  fillTextMultiLine(c, message, W * 0.2, H * 0.2, W * 0.6, lineHeight);
+  const endY = fillTextMultiLine(c, message, W * 0.2, H * 0.2, W * 0.6, lineHeight);
+
+  // signature flows from the message: same family, warmer and brighter
+  const from = getURLParameter("from") || "Alethea / Eugene";
+  c.font = "700 " + Math.round(getMessageFontSize() * 0.55) + "px 'Mountains of Christmas', 'Courier New', monospace";
+  c.fillStyle = "rgba(255,205,214,0.9)";
+  c.fillText("~ " + from, W * 0.2, endY + lineHeight * 0.5);
 }
 
 function drawSky(c) {
@@ -205,13 +215,6 @@ function drawSky(c) {
   });
 
   drawMessage(c);
-
-  // signature
-  const from = getURLParameter("from") || "Alethea / Eugene";
-  c.font = "18px 'Mountains of Christmas', 'Courier New', monospace";
-  c.fillStyle = "rgba(255,182,193,0.6)";
-  c.textAlign = "right";
-  c.fillText("~ " + from, W - 24, H - 20);
 }
 
 // --- christmas tree + presents (pre-rendered) ---
@@ -348,13 +351,44 @@ function buildTreeCanvas() {
 }
 
 // --- santa on the fly ---
-function drawReindeer(c, x, y, t) {
+const santa = { x: -130, dir: 1, yBase: 0, speed: 80, phase: 0, trail: [], lastTrail: 0 };
+
+function resetSanta() {
+  santa.dir = Math.random() < 0.5 ? 1 : -1;
+  santa.x = santa.dir > 0 ? -130 : W + 130;
+  santa.yBase = H * (0.16 + Math.random() * 0.3);
+  santa.speed = 60 + Math.random() * 70;
+  santa.phase = rand(0, Math.PI * 2);
+  santa.trail = [];
+}
+
+function santaY(t) {
+  return santa.yBase + Math.sin(t * 0.0011 + santa.phase) * 30;
+}
+
+function updateSanta(t, dt) {
+  santa.x += santa.dir * santa.speed * dt;
+  if ((santa.dir > 0 && santa.x > W + 150) || (santa.dir < 0 && santa.x < -150)) resetSanta();
+  if (t - santa.lastTrail > 90) {
+    santa.trail.push({ x: santa.x - santa.dir * 34, y: santaY(t) + 6, life: 1 });
+    santa.lastTrail = t;
+    if (santa.trail.length > 16) santa.trail.shift();
+  }
+  for (const p of santa.trail) p.life -= dt * 0.55;
+  santa.trail = santa.trail.filter((p) => p.life > 0);
+}
+
+function drawReindeer(c, x, y, t, nose) {
   c.save();
   c.translate(x, y);
   const kick = Math.sin(t * 0.01) * 2;
   c.fillStyle = "#7c4a2d";
   c.beginPath(); c.ellipse(0, 0, 7, 3.5, 0, 0, Math.PI * 2); c.fill();
   c.beginPath(); c.arc(7, -3, 2.6, 0, Math.PI * 2); c.fill();
+  if (nose) {
+    c.fillStyle = "#ef4444";
+    c.beginPath(); c.arc(9.4, -2.6, 1.3, 0, Math.PI * 2); c.fill();
+  }
   c.strokeStyle = "#5b3a24";
   c.lineWidth = 1.2;
   c.beginPath();
@@ -372,14 +406,23 @@ function drawReindeer(c, x, y, t) {
 }
 
 function drawSanta(c, t) {
-  const period = W + 260;
-  const x = ((t * 0.08) % period) - 130;
-  const y = H * 0.3 + Math.sin(t * 0.0011) * 36 + Math.sin(t * 0.00037) * H * 0.08;
+  // sparkle trail
+  for (const p of santa.trail) {
+    ctx.globalAlpha = p.life * 0.5;
+    ctx.fillStyle = "#fde68a";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 1.2 + p.life * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  const y = santaY(t);
   const s = Math.max(0.8, Math.min(1.4, H / 700));
 
   c.save();
-  c.translate(x, y);
-  c.scale(s, s);
+  c.translate(santa.x, y);
+  c.scale(santa.dir * s, s); // mirror to face the direction of travel
+  c.rotate(Math.sin(t * 0.0011 + santa.phase) * 0.05); // gentle rocking
 
   // reins
   c.strokeStyle = "rgba(120,85,55,0.9)";
@@ -389,8 +432,8 @@ function drawSanta(c, t) {
   c.moveTo(-6, 4); c.lineTo(34, 2);
   c.stroke();
 
-  drawReindeer(c, 38, -2, t);
-  drawReindeer(c, 52, 3, t + 900);
+  drawReindeer(c, 38, -2, t, false);
+  drawReindeer(c, 52, 3, t + 900, true); // leader with Rudolph's nose
 
   // sleigh
   c.fillStyle = "#b91c1c";
@@ -426,6 +469,19 @@ function drawSanta(c, t) {
   c.beginPath(); c.arc(-14, -16, 1.8, 0, Math.PI * 2); c.fill();
   c.fillRect(-17, -10.5, 10, 2);
 
+  // waving arm
+  const wave = Math.sin(t * 0.006) * 0.45;
+  c.save();
+  c.translate(-9, -3);
+  c.rotate(-0.5 + wave);
+  c.strokeStyle = "#dc2626";
+  c.lineWidth = 2.5;
+  c.lineCap = "round";
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(7, -4); c.stroke();
+  c.fillStyle = "#fde8d0";
+  c.beginPath(); c.arc(8, -4.5, 2, 0, Math.PI * 2); c.fill();
+  c.restore();
+
   c.restore();
 }
 
@@ -452,6 +508,7 @@ function rebuildScene() {
   pileCtx = pile.getContext("2d");
 
   buildTreeCanvas();
+  resetSanta();
 
   drifts = new Float32Array(W);
   textTop = new Float32Array(W);
@@ -469,19 +526,46 @@ function maskHit(x, y) {
 // stamp a soft snow blob onto the pile layer
 function stamp(x, y, size) {
   const s = size * FLAKE_SCALE;
-  pileCtx.globalAlpha = 0.85;
+  pileCtx.globalAlpha = 0.65;
   pileCtx.drawImage(dotWhite, x - s / 2, y - s / 2, s, s);
+  // scatter smaller blobs to soften seams and fill gaps between landings
+  const o = size * 1.3;
+  pileCtx.globalAlpha = 0.4;
+  pileCtx.drawImage(dotWhite, x - o - s * 0.3, y - s * 0.3, s * 0.65, s * 0.65);
+  pileCtx.drawImage(dotWhite, x + o - s * 0.35, y - s * 0.35, s * 0.7, s * 0.7);
   pileCtx.globalAlpha = 1;
 }
 
 function randInt(n) { return Math.floor(Math.random() * n); }
 
-// gentle relaxation keeps drift slopes natural
+// snow settles into hollows: filled voids get stamped so the surface stays continuous
 function settleDrifts() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 60; i++) {
     const x = 1 + randInt(W - 2);
     const avg = (drifts[x - 1] + drifts[x + 1]) / 2;
-    drifts[x] += (avg - drifts[x]) * 0.08;
+    if (avg > drifts[x] + 0.3) {
+      const d = Math.min(drifts[x] + (avg - drifts[x]) * 0.12, H * 0.16);
+      stamp(x, H - d - 1, rand(1.5, 3));
+      drifts[x] = d;
+    }
+  }
+}
+
+function settleTextTops() {
+  for (let i = 0; i < 60; i++) {
+    const x = 1 + randInt(W - 2);
+    if (textTop[x] >= H) continue;
+    const lHas = textTop[x - 1] < H;
+    const rHas = textTop[x + 1] < H;
+    let target = textTop[x];
+    if (lHas && rHas) target = Math.max(textTop[x - 1], textTop[x + 1]);
+    else if (lHas) target = textTop[x - 1];
+    else if (rHas) target = textTop[x + 1];
+    if (target < textTop[x] - 0.3) {
+      const filled = textTop[x] + (target - textTop[x]) * 0.12;
+      stamp(x, filled, rand(1.5, 3));
+      textTop[x] = filled;
+    }
   }
 }
 
@@ -504,6 +588,7 @@ function loop(now) {
 
   ctx.drawImage(pile, 0, 0);
   ctx.drawImage(treeCanvas, 0, 0);
+  updateSanta(t, dt);
   drawSanta(ctx, t);
 
   const wind = Math.sin(t * 0.00025) * 1.1 + Math.sin(t * 0.00011) * 0.5;
@@ -582,6 +667,7 @@ function loop(now) {
   ctx.globalAlpha = 1;
 
   settleDrifts();
+  settleTextTops();
   requestAnimationFrame(loop);
 }
 
