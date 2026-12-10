@@ -7,4 +7,5 @@ html, body {
 
 #snow-canvas {
     background: black;
+    touch-action: none;
 }
