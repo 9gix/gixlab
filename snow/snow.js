@@ -29,6 +29,8 @@ let treeCanvas;     // pre-rendered christmas tree + presents
 let drifts;         // ground snow heightfield, drifts[x] = px from bottom
 let textTop;        // top y of snow accumulated on the message text per column
 let letterTop;      // topmost text pixel y per column (for pile-height cap)
+let textBounds;     // bounding box of the message text
+let capNoise;       // per-column jitter so the pile cap is ragged, not a straight line
 let messageLineHeight = 0;
 let stars = [];
 let flakes = [];
@@ -452,9 +454,9 @@ function drawSnowman(c, x) {
 function drawBuildSnowman(c) {
   if (build.mode !== "build" || build.stage <= 0) return;
   const scale = build.stage / build.patches;
-  const R = H * 0.038 * (0.3 + 0.7 * scale);
+  const R = H * 0.038 * (0.35 + 0.65 * Math.pow(scale, 0.7)); // belly arrives early
   const col = Math.max(0, Math.min(W - 1, build.x | 0));
-  const baseY = H - (drifts[col] || 0);
+  const baseY = H - Math.min(drifts[col] || 0, R * 0.5); // grounded, never perched
   drawSnowFigure(c, build.x, baseY, R, scale >= 0.98);
 }
 
@@ -517,8 +519,17 @@ function kidBounds() {
 }
 
 function baseYOf(ch) {
-  const col = Math.max(0, Math.min(W - 1, ch.x | 0));
-  return H - drifts[col];
+  return ch.baseYS; // smoothed surface — no jagged column-to-column bouncing
+}
+
+// average drift under the feet — smooths the jagged column-to-column steps
+function windowDrift(x) {
+  const w = 3;
+  const c0 = Math.max(0, (x - w) | 0);
+  const c1 = Math.min(W - 1, (x + w) | 0);
+  let sum = 0, n = 0;
+  for (let i = c0; i <= c1; i++) { sum += drifts[i]; n++; }
+  return n ? sum / n : 0;
 }
 
 function resetFight() {
@@ -534,6 +545,7 @@ function resetFight() {
     ch.moving = false;
     ch.carrying = false;
     ch.jumpT = 0;
+    ch.baseYS = H;
     ch.throwIn = rand(0.8, 2) + i * 0.7;
   });
   ball.state = "held";
@@ -595,7 +607,7 @@ function startBuild() {
   build.mode = "build";
   build.x = pickClearSpot();
   build.stage = 0;
-  build.patches = randInt(6, 10);
+  build.patches = randInt(4, 6);
   ball.state = "held";
   ball.owner = 2;
   cast.forEach((ch) => {
@@ -816,7 +828,7 @@ function releaseBall(ch, i) {
   const col = Math.max(0, Math.min(W - 1, targetX | 0));
   ball.from = handPos(ch, "throw");
   ball.to = toSanta
-    ? { x: targetX, y: santaY(performance.now()) }
+    ? { x: targetX, y: santa.y }
     : { x: targetX, y: H - drifts[col] - u * 0.4 };
   ball.hitSanta = toSanta;
   ball.t = 0;
@@ -840,6 +852,10 @@ function updateChar(ch, i, dt) {
   const u = kidU() * ch.scale;
   if (ch.jumpT > 0) ch.jumpT -= dt;
   ch.shovelPhase += dt * 9;
+
+  // glide over the drifts instead of bouncing on every column step
+  const surfTarget = H - windowDrift(ch.x);
+  ch.baseYS += (surfTarget - ch.baseYS) * Math.min(1, dt * 8);
 
   const isHolder = i === ball.owner && ball.state === "held" && build.mode === "fight";
 
@@ -908,10 +924,10 @@ function updateChar(ch, i, dt) {
     }
   } else if (ch.state === "toPile") {
     moveKid(ch, 1, dt);
-    if (!ch.moving) { ch.state = "collect"; ch.timer = 0.6; }
+    if (!ch.moving) { ch.state = "collect"; ch.timer = 0.4; }
   } else if (ch.state === "carry") {
-    moveKid(ch, 0.8, dt);
-    if (!ch.moving) { ch.state = "addPatch"; ch.timer = 0.5; }
+    moveKid(ch, 0.9, dt);
+    if (!ch.moving) { ch.state = "addPatch"; ch.timer = 0.35; }
   } else if (ch.state === "addPatch") {
     ch.timer -= dt;
     ch.moving = false;
@@ -921,7 +937,7 @@ function updateChar(ch, i, dt) {
       const col = Math.max(0, Math.min(W - 1, build.x | 0));
       impactPuff(build.x, H - drifts[col] - H * 0.03, 4);
       if (build.stage >= build.patches) {
-        finishedSnowmen.push({ f: build.x / W }); // permanent fixture from here on
+        finishedSnowmen.push({ f: build.x / W, tilt: 0, state: "stand", dir: 1, wob: 0, prevL: -1, prevR: -1 }); // permanent fixture from here on
         cast.forEach((kk, ii) => {
           if (kk.role === "adult") return;
           kk.state = "admire";
@@ -1005,6 +1021,7 @@ function updateFight(dt) {
     if (ball.t >= 1) {
       ball.t = 1;
       if (ball.hitSanta) {
+        santa.distractT = 2.5; // hit! santa gets distracted and dips toward the text
         impactPuff(ball.to.x, ball.to.y, 8);
         ball.x = ball.to.x;
         ball.y = ball.to.y;
@@ -1044,11 +1061,85 @@ function updateFight(dt) {
 }
 
 function drawFinishedSnowmen(c) {
+  const R = H * 0.038;
   finishedSnowmen.forEach((s) => {
+    if (s.state === "gone") return;
     const x = s.f * W;
     const col = Math.max(0, Math.min(W - 1, x | 0));
-    drawSnowFigure(c, x, H - drifts[col], H * 0.038, true);
+    // grounded: sink into the pile, never perch above it
+    const baseY = H - Math.min(drifts[col], R * 0.5);
+    c.save();
+    c.translate(x, baseY);
+    if (s.state === "topple") c.rotate(s.tilt * s.dir);
+    else if (s.wob > 0) c.rotate(Math.sin(s.wob * 16) * 0.07 * s.wob);
+    drawSnowFigure(c, 0, 0, R, true);
+    c.restore();
   });
+}
+
+function updateSnowmen(dt) {
+  const R = H * 0.038;
+  finishedSnowmen.forEach((s) => {
+    if (s.state === "gone") return;
+    if (s.state === "topple") {
+      s.tilt += dt * 2.4;
+      if (s.tilt >= 1.5) {
+        s.state = "gone";
+        const col = Math.max(0, Math.min(W - 1, (s.f * W) | 0));
+        stamp(s.f * W, H - drifts[col] - R * 0.4, rand(3, 5)); // melted into the pile
+        impactPuff(s.f * W, H - drifts[col], 5);
+      }
+      return;
+    }
+    if (s.wob > 0) s.wob -= dt * 1.4;
+
+    const x = s.f * W;
+    const col = Math.max(0, Math.min(W - 1, x | 0));
+    const own = drifts[col];
+    const left = drifts[Math.max(0, (x - R * 1.6) | 0)];
+    const right = drifts[Math.min(W - 1, (x + R * 1.6) | 0)];
+
+    // a heavy pile on one side pushes the snowman over
+    if (Math.abs(left - right) > H * 0.03) {
+      s.state = "topple";
+      s.dir = left > right ? 1 : -1;
+      return;
+    }
+    // a sudden collapse nearby dumps snow onto the snowman
+    if (s.prevL >= 0 && (s.prevL - left > H * 0.02 || s.prevR - right > H * 0.02)) {
+      s.state = "topple";
+      s.dir = s.prevL - left > s.prevR - right ? 1 : -1;
+      s.prevL = left;
+      s.prevR = right;
+      return;
+    }
+    s.prevL = left;
+    s.prevR = right;
+
+    // sunken in a cleared hole: wobbly, any footfall topples it
+    if (own < left - H * 0.012 || own < right - H * 0.012) {
+      s.wob = 1;
+      for (const ch of cast) {
+        if (ch.moving && Math.abs(ch.x - x) < R * 2.5) {
+          s.state = "topple";
+          s.dir = ch.x >= x ? -1 : 1;
+          break;
+        }
+      }
+      if (s.state === "topple") return;
+    }
+    // a passing kid bumps it over
+    for (const ch of cast) {
+      if (ch.moving && Math.abs(ch.x - x) < R * 0.9) {
+        s.state = "topple";
+        s.dir = ch.x >= x ? -1 : 1;
+        break;
+      }
+    }
+  });
+  for (let i = finishedSnowmen.length - 1; i >= 0; i--) {
+    if (finishedSnowmen[i].state === "gone") finishedSnowmen.splice(i, 1);
+  }
 }
 
 function drawBall(c) {
@@ -1075,6 +1166,7 @@ function drawBall(c) {
 
 function drawFight(c, t, dt) {
   updateFight(dt);
+  updateSnowmen(dt);
   drawFinishedSnowmen(c);
   drawBuildSnowman(c);
 
@@ -1113,31 +1205,64 @@ function drawFight(c, t, dt) {
   c.globalAlpha = 1;
 }
 // --- santa on the fly ---
-const santa = { x: -130, dir: 1, yBase: 0, speed: 80, phase: 0, trail: [], lastTrail: 0 };
+const santa = { x: -130, dir: 1, yBase: 0, y: 0, distractT: 0, speed: 80, phase: 0, trail: [], lastTrail: 0 };
 
 function resetSanta() {
   santa.dir = Math.random() < 0.5 ? 1 : -1;
   santa.x = santa.dir > 0 ? -130 : W + 130;
-  santa.yBase = H * (0.16 + Math.random() * 0.3);
+  // normally avoid the message text: fly above it or well below it
+  const above = rand(H * 0.03, Math.max(H * 0.06, textBounds.y0 - H * 0.1));
+  const below = rand(Math.min(textBounds.y1 + H * 0.1, H * 0.6), H * 0.68);
+  santa.yBase = Math.random() < 0.5 ? above : below;
+  santa.y = santa.yBase;
+  santa.distractT = 0;
   santa.speed = 60 + Math.random() * 70;
   santa.phase = rand(0, Math.PI * 2);
   santa.trail = [];
 }
 
-function santaY(t) {
-  return santa.yBase + Math.sin(t * 0.0011 + santa.phase) * 30;
-}
-
 function updateSanta(t, dt) {
   santa.x += santa.dir * santa.speed * dt;
   if ((santa.dir > 0 && santa.x > W + 150) || (santa.dir < 0 && santa.x < -150)) resetSanta();
+
+  // a snowball hit makes santa distracted: he dips down toward the text
+  if (santa.distractT > 0) santa.distractT -= dt;
+  const bob = Math.sin(t * 0.0011 + santa.phase) * 30;
+  let targetY = santa.yBase + bob;
+  if (santa.distractT > 0) {
+    targetY = (textBounds.y0 + textBounds.y1) / 2 + bob * 0.4;
+    const surf = textSurfaceAt(santa.x);
+    if (surf < H && santa.y >= surf - 6) {
+      clearTextSnow();
+      impactPuff(santa.x, surf, 10);
+      santa.distractT = 0; // bumped the word: snow cleared, back up he goes
+    }
+  }
+  santa.y += (targetY - santa.y) * Math.min(1, dt * 2.5);
+
   if (t - santa.lastTrail > 90) {
-    santa.trail.push({ x: santa.x - santa.dir * 34, y: santaY(t) + 6, life: 1 });
+    santa.trail.push({ x: santa.x - santa.dir * 34, y: santa.y + 6, life: 1 });
     santa.lastTrail = t;
     if (santa.trail.length > 16) santa.trail.shift();
   }
   for (const p of santa.trail) p.life -= dt * 0.55;
   santa.trail = santa.trail.filter((p) => p.life > 0);
+}
+
+// top of the snow piled on the text at x; H when the text carries no snow
+function textSurfaceAt(x) {
+  let surf = H;
+  for (let i = Math.max(0, (x - 15) | 0); i <= Math.min(W - 1, (x + 15) | 0); i++) {
+    if (textTop[i] < surf) surf = textTop[i];
+  }
+  return surf;
+}
+
+function clearTextSnow() {
+  const pad = 12;
+  pileCtx.clearRect(textBounds.x0 - pad, textBounds.y0 - pad - 6,
+    textBounds.x1 - textBounds.x0 + pad * 2, textBounds.y1 - textBounds.y0 + pad * 2 + 10);
+  for (let x = 0; x < W; x++) textTop[x] = H;
 }
 
 function drawReindeer(c, x, y, t, nose) {
@@ -1178,7 +1303,7 @@ function drawSanta(c, t) {
   }
   ctx.globalAlpha = 1;
 
-  const y = santaY(t);
+  const y = santa.y;
   const s = Math.max(0.8, Math.min(1.4, H / 700));
 
   c.save();
@@ -1269,9 +1394,21 @@ function rebuildScene() {
   // per-column text top, so oversized piles can slump
   letterTop = new Float32Array(W);
   letterTop.fill(H);
+  textBounds = { x0: W, y0: H, x1: 0, y1: 0 };
   for (let x = 0; x < W; x++) {
+    let first = -1, last = -1;
     for (let y = 0; y < H; y++) {
-      if (maskData[(y * W + x) * 4 + 3] > 40) { letterTop[x] = y; break; }
+      if (maskData[(y * W + x) * 4 + 3] > 40) {
+        if (first < 0) first = y;
+        last = y;
+      }
+    }
+    if (first >= 0) {
+      letterTop[x] = first;
+      if (x < textBounds.x0) textBounds.x0 = x;
+      if (x > textBounds.x1) textBounds.x1 = x;
+      if (first < textBounds.y0) textBounds.y0 = first;
+      if (last > textBounds.y1) textBounds.y1 = last;
     }
   }
 
@@ -1286,6 +1423,13 @@ function rebuildScene() {
   drifts = new Float32Array(W);
   textTop = new Float32Array(W);
   textTop.fill(H);
+  // ragged pile cap: the "stops stacking" limit follows noise, not a straight line
+  capNoise = new Float32Array(W);
+  for (let x = 0; x < W; x++) capNoise[x] = rand(-1, 1) * H * 0.022;
+  for (let pass = 0; pass < 3; pass++) {
+    const cp = Float32Array.from(capNoise);
+    for (let x = 1; x < W - 1; x++) capNoise[x] = (cp[x - 1] + cp[x] * 2 + cp[x + 1]) / 4;
+  }
   initStars();
   initFlakes();
 }
@@ -1294,6 +1438,10 @@ function maskHit(x, y) {
   x |= 0; y |= 0;
   if (x < 0 || x >= W || y < 0 || y >= H) return false;
   return maskData[(y * W + x) * 4 + 3] > 40;
+}
+
+function capAt(col) {
+  return H * 0.16 + (capNoise ? capNoise[col] : 0);
 }
 
 // stamp a soft snow blob onto the pile layer
@@ -1317,7 +1465,7 @@ function settleDrifts() {
     const x = 1 + randInt(W - 2);
     const avg = (drifts[x - 1] + drifts[x + 1]) / 2;
     if (avg > drifts[x] + 0.3) {
-      const d = Math.min(drifts[x] + (avg - drifts[x]) * 0.12, H * 0.16);
+      const d = Math.min(drifts[x] + (avg - drifts[x]) * 0.12, capAt(x));
       stamp(x, H - d - 1, rand(1, 2.2));
       drifts[x] = d;
     }
@@ -1427,9 +1575,9 @@ function loop(now) {
         } else {
           stamp(f.x, H - drifts[col] - f.size, f.size);
           const grow = f.size * FLAKE_SCALE;
-          drifts[col] = Math.min(drifts[col] + grow, H * 0.16);
-          if (col > 0) drifts[col - 1] = Math.min(drifts[col - 1] + grow * 0.5, H * 0.16);
-          if (col < W - 1) drifts[col + 1] = Math.min(drifts[col + 1] + grow * 0.5, H * 0.16);
+          drifts[col] = Math.min(drifts[col] + grow, capAt(col));
+          if (col > 0) drifts[col - 1] = Math.min(drifts[col - 1] + grow * 0.5, capAt(col - 1));
+          if (col < W - 1) drifts[col + 1] = Math.min(drifts[col + 1] + grow * 0.5, capAt(col + 1));
           flakes[i] = makeFlake(f.layer, -rand(5, 60));
           continue;
         }
