@@ -556,7 +556,7 @@ const puffs = [];
 const finishedSnowmen = []; // permanent fixtures, x stored as a W fraction
 
 const cast = [
-  { name: "Eugene",   role: "adult",   scale: 1.35, coat: "#1e3a5f", hat: "#64748b", speed: 0.9,  accuracy: 0.9,  arc: 0.02, initial: "" },
+  { name: "Eugene",   role: "adult",   scale: 1.35, coat: "#1e3a5f", hat: "#64748b", speed: 0.9,  accuracy: 0.9,  arc: 0.02, initial: "", barrow: true },
   { name: "Alethea",  role: "adult",   scale: 1.25, coat: "#9d174d", hat: "#fbbf24", speed: 0.95, accuracy: 0.6,  arc: 0.06, initial: "" },
   { name: "Antonius", role: "boy",     scale: 0.95, coat: "#2563eb", hat: "#fbbf24", speed: 1.25, accuracy: 0.25, arc: 0.02, initial: "A" },
   { name: "Emery",    role: "toddler", scale: 0.6,  coat: "#ec4899", hat: "#4ade80", speed: 0.55, accuracy: 0.15, arc: 0.015, initial: "E" },
@@ -564,12 +564,14 @@ const cast = [
 cast.forEach((ch) => {
   ch.x = 0; ch.dir = 1; ch.state = "wander"; ch.timer = 0; ch.goalX = 0;
   ch.walk = 0; ch.throwIn = 0; ch.moving = false; ch.carrying = false;
-  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0; ch.aimAt = -1; ch.carryAmount = 0;
+  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0; ch.aimAt = -1; ch.carryAmount = 0; ch.load = 0;
 });
 
 const ball = { state: "held", owner: 2, x: 0, y: 0, t: 0, T: 0.9, r: 0.45, arc: 0.02, thrower: 2, aimAt: -1, volleys: 0, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
-const SNOW_TOTAL = 34000; // snow units for a full-size snowman
-const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, snow: 0, total: SNOW_TOTAL, sf: 1, pb: 0, pm: 0, ph: 0 };
+const SNOW_TOTAL = 28000; // snow units for a full-size snowman
+const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, snow: 0, total: SNOW_TOTAL, sf: 1, pb: 0, pm: 0, ph: 0, breakActive: false, breakT: 18, breakDur: 0 };
+
+function isFight() { return build.mode === "fight" || build.breakActive; }
 
 function kidBounds() {
   return [H * 0.05, W - H * 0.05];
@@ -604,6 +606,7 @@ function resetFight() {
     ch.jumpT = 0;
     ch.baseYS = H;
     ch.aimAt = -1;
+    ch.load = 0;
     ch.throwIn = rand(0.8, 2) + i * 0.7;
   });
   ball.state = "held";
@@ -690,14 +693,22 @@ function startBuild() {
   build.total = SNOW_TOTAL * build.sf * build.sf;
   build.snow = 0;
   build.pb = 0; build.pm = 0; build.ph = 0;
+  build.breakActive = false;
+  build.breakT = rand(14, 26);
+  build.breakDur = 0;
   ball.state = "held";
   ball.owner = 2;
   cast.forEach((ch) => {
     ch.carrying = false;
     ch.timer = 0;
     if (ch.role === "adult") {
-      ch.state = "toShovel";
-      ch.goalX = pickShovelSpot();
+      if (ch.barrow && Math.random() < 0.6) {
+        ch.state = "toBarrowSpot";
+        ch.goalX = pickPileSpot(ch.x);
+      } else {
+        ch.state = "toShovel";
+        ch.goalX = pickShovelSpot();
+      }
     } else {
       ch.state = "toPile";
       ch.goalX = pickPileSpot(ch.x);
@@ -819,7 +830,7 @@ function drawChar(c, ch, pose) {
     if (pose === "throw") {
       c.moveTo(-0.6 * u, shoulderY + 0.4 * u); c.lineTo(-1.6 * u, shoulderY - 0.9 * u);
       c.moveTo(0.6 * u, shoulderY + 0.4 * u); c.lineTo(1.5 * u, shoulderY + 0.9 * u);
-    } else if (pose === "catch") {
+    } else if (pose === "catch" || pose === "barrow") {
       c.moveTo(-0.6 * u, shoulderY + 0.4 * u); c.lineTo(-1.4 * u, shoulderY + 1.0 * u);
       c.moveTo(0.6 * u, shoulderY + 0.4 * u); c.lineTo(1.7 * u, shoulderY - 0.2 * u);
     } else {
@@ -830,7 +841,7 @@ function drawChar(c, ch, pose) {
     c.fillStyle = ch.hat;
     if (pose === "throw") {
       c.beginPath(); c.arc(-1.6 * u, shoulderY - 0.9 * u, 0.4 * u, 0, Math.PI * 2); c.fill();
-    } else if (pose === "catch") {
+    } else if (pose === "catch" || pose === "barrow") {
       c.beginPath(); c.arc(1.7 * u, shoulderY - 0.2 * u, 0.4 * u, 0, Math.PI * 2); c.fill();
     }
 
@@ -881,6 +892,43 @@ function drawChar(c, ch, pose) {
     c.fill();
   }
 
+  // wheelbarrow
+  if (pose === "barrow") {
+    const wx = ch.x + ch.dir * 2.1 * u;
+    const wy = baseY - 0.45 * u;
+    // wheel
+    c.strokeStyle = "#374151";
+    c.lineWidth = Math.max(1.5, u * 0.13);
+    c.beginPath(); c.arc(wx, wy, 0.5 * u, 0, Math.PI * 2); c.stroke();
+    c.beginPath();
+    c.moveTo(wx - 0.5 * u, wy); c.lineTo(wx + 0.5 * u, wy);
+    c.moveTo(wx, wy - 0.5 * u); c.lineTo(wx, wy + 0.5 * u);
+    c.stroke();
+    // tray
+    c.fillStyle = "#6b7280";
+    c.beginPath();
+    c.moveTo(wx - ch.dir * 0.2 * u, wy - 0.55 * u);
+    c.lineTo(wx - ch.dir * 0.1 * u, wy - 0.95 * u);
+    c.lineTo(ch.x + ch.dir * 0.6 * u, wy - 1.05 * u);
+    c.lineTo(ch.x + ch.dir * 0.6 * u, wy - 0.45 * u);
+    c.closePath();
+    c.fill();
+    // handles to the hands
+    c.strokeStyle = "#8b5a2b";
+    c.lineWidth = Math.max(1.2, u * 0.12);
+    c.beginPath();
+    c.moveTo(ch.x + ch.dir * 0.3 * u, shoulderY + 1.0 * u);
+    c.lineTo(wx - ch.dir * 0.3 * u, wy - 0.7 * u);
+    c.stroke();
+    // snow load
+    if (ch.load > 0) {
+      c.fillStyle = "#f4f7fc";
+      c.beginPath();
+      c.ellipse(wx - ch.dir * 0.9 * u, wy - 1.0 * u, 0.85 * u, 0.42 * u, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
   // name tag (adults only — the kids wear their initials on the shirt)
   if (!ch.initial) {
     c.font = "600 " + Math.max(9, Math.round(10 * ch.scale)) + "px 'Segoe UI', system-ui, sans-serif";
@@ -913,6 +961,24 @@ function clearPulse(x, r, power) {
   return vol;
 }
 
+// pile snow up at x — used by the shovel and the wheelbarrow dump
+function depositSnow(x, u, vol) {
+  const r = u * 2;
+  const c0 = Math.max(1, (x - r) | 0);
+  const c1 = Math.min(W - 2, (x + r) | 0);
+  const spread = vol / Math.max(1, c1 - c0 + 1);
+  for (let i = c0; i <= c1; i++) {
+    const add = Math.min(spread, Math.max(0, capAt(i) - drifts[i]));
+    if (add > 0.2) {
+      drifts[i] += add;
+      stamp(i, H - drifts[i] - 1, rand(1, 2));
+      baseBand(i);
+    }
+  }
+  const col = Math.max(0, Math.min(W - 1, x | 0));
+  impactPuff(x, H - drifts[col], 4);
+}
+
 // the shovel doesn't clear — it moves the pile a few steps ahead
 function shovelMove(ch, u) {
   const r1 = u * 2.2;
@@ -928,21 +994,7 @@ function shovelMove(ch, u) {
     vol += oldD - newD;
     baseBand(i);
   }
-  const dx = ch.dir * u * 3.2;
-  const r2 = u * 1.8;
-  const c0 = Math.max(1, (ch.x + dx - r2) | 0);
-  const c1 = Math.min(W - 2, (ch.x + dx + r2) | 0);
-  const spread = vol / Math.max(1, c1 - c0 + 1);
-  for (let i = c0; i <= c1; i++) {
-    const add = Math.min(spread, Math.max(0, capAt(i) - drifts[i]));
-    if (add > 0.2) {
-      drifts[i] += add;
-      stamp(i, H - drifts[i] - 1, rand(1, 2));
-      baseBand(i);
-    }
-  }
-  const dcol = Math.max(0, Math.min(W - 1, (ch.x + dx) | 0));
-  impactPuff(ch.x + dx, H - drifts[dcol], 4);
+  depositSnow(ch.x + ch.dir * u * 3.2, u, vol);
 }
 
 // the word buried under snow? then everyone targets santa to get it cleared
@@ -991,7 +1043,7 @@ function releaseBall(ch, i) {
   ball.thrower = i;
   ball.T = ch.role === "toddler" ? rand(0.35, 0.5) : ch.arc > 0.04 ? rand(0.75, 1.0) : rand(0.45, 0.65);
   ball.state = "flying";
-  build.throws++;
+  if (build.mode === "fight") build.throws++;
   ch.state = "wander";
   ch.timer = rand(0.8, 1.8);
   ch.goalX = ch.x;
@@ -1007,6 +1059,15 @@ function updateChar(ch, i, dt) {
   if (ch.state === "drag") {
     ch.moving = false;
     return; // position and facing are driven by the pointer
+  }
+
+  // a fight started while he was hauling snow — drop the barrow and join in
+  if (build.mode === "fight" && (ch.state === "toBarrowSpot" || ch.state === "loadBarrow" ||
+      ch.state === "pushBarrow" || ch.state === "dumpBarrow")) {
+    ch.state = "wander";
+    ch.timer = rand(0.5, 1.5);
+    ch.goalX = ch.x;
+    ch.load = 0;
   }
 
   // glide over the drifts instead of bouncing on every column step
@@ -1031,12 +1092,12 @@ function updateChar(ch, i, dt) {
     }
   }
 
-  const isHolder = i === ball.owner && ball.state === "held" && build.mode === "fight";
+  const isHolder = i === ball.owner && ball.state === "held" && isFight();
 
   // facing
   if (ch.state === "chase" || ball.state === "landed" || ball.state === "falling") {
     ch.dir = ball.x >= ch.x ? 1 : -1;
-  } else if (ch.state === "windup" || (ch.state === "collect" && build.mode === "fight")) {
+  } else if (ch.state === "windup" || (ch.state === "collect" && isFight())) {
     const other = nearestOther(ch);
     ch.dir = other.x >= ch.x ? 1 : -1;
   } else {
@@ -1053,9 +1114,22 @@ function updateChar(ch, i, dt) {
         ch.timer = rand(3, 6);
         ch.goalX = ch.x;
         ch.patT = 0.4;
-      } else if (ch.role === "adult" && Math.random() < (build.mode === "build" ? 0.9 : 0.7)) {
-        ch.state = "toShovel";
-        ch.goalX = pickShovelSpot();
+      } else if (ch.role === "adult") {
+        if (build.mode === "build") {
+          if (ch.barrow && Math.random() < 0.55) {
+            ch.state = "toBarrowSpot";
+            ch.goalX = pickPileSpot(ch.x);
+          } else {
+            ch.state = "toShovel";
+            ch.goalX = pickShovelSpot();
+          }
+        } else if (Math.random() < 0.7) {
+          ch.state = "toShovel";
+          ch.goalX = pickShovelSpot();
+        } else {
+          ch.goalX = rand(lo, hi);
+          ch.timer = rand(2, 4);
+        }
       } else {
         ch.goalX = rand(lo, hi);
         ch.timer = rand(2, 4);
@@ -1073,12 +1147,12 @@ function updateChar(ch, i, dt) {
   } else if (ch.state === "chase") {
     ch.goalX = ball.x;
     moveKid(ch, 1.25, dt);
-    if (Math.abs(ch.x - ball.x) < 0.8 * u) { ch.state = "collect"; ch.timer = build.mode === "fight" ? 0.4 : 0.6; }
+    if (Math.abs(ch.x - ball.x) < 0.8 * u) { ch.state = "collect"; ch.timer = isFight() ? 0.4 : 0.6; }
   } else if (ch.state === "collect") {
     ch.timer -= dt;
     ch.moving = false;
     if (ch.timer <= 0) {
-      if (build.mode === "fight") {
+      if (isFight()) {
         // ball in hand → throw it immediately
         ball.state = "held";
         ball.owner = i;
@@ -1137,6 +1211,46 @@ function updateChar(ch, i, dt) {
       ch.timer = 1.2;
       shovelMove(ch, u);
     }
+  } else if (ch.state === "toBarrowSpot") {
+    moveKid(ch, 1, dt);
+    if (!ch.moving) {
+      ch.load = clearPulse(ch.x + ch.dir * 1.2 * u, u * 2.2, 0.5);
+      if (ch.load < 150) {
+        ch.load = 0;
+        ch.state = "wander";
+        ch.timer = rand(0.5, 1);
+        const [lo2, hi2] = kidBounds();
+        ch.goalX = rand(lo2, hi2);
+      } else {
+        ch.state = "loadBarrow";
+        ch.timer = 0.9;
+      }
+    }
+  } else if (ch.state === "loadBarrow") {
+    ch.timer -= dt;
+    ch.moving = false;
+    if (ch.timer <= 0) {
+      ch.state = "pushBarrow";
+      const side = Math.random() < 0.5 ? -1 : 1;
+      ch.goalX = Math.max(H * 0.05, Math.min(W - H * 0.05, build.x + side * rand(2.5, 4.5) * u));
+    }
+  } else if (ch.state === "pushBarrow") {
+    moveKid(ch, 0.55, dt);
+    if (!ch.moving) {
+      ch.state = "dumpBarrow";
+      ch.timer = 0.6;
+      depositSnow(ch.x, u, ch.load);
+      ch.load = 0;
+    }
+  } else if (ch.state === "dumpBarrow") {
+    ch.timer -= dt;
+    ch.moving = false;
+    if (ch.timer <= 0) {
+      ch.state = "wander";
+      ch.timer = rand(0.5, 1.2);
+      const [lo3, hi3] = kidBounds();
+      ch.goalX = rand(lo3, hi3);
+    }
   } else if (ch.state === "shovel") {
     ch.timer -= dt;
     ch.moving = false;
@@ -1192,11 +1306,21 @@ function updateFight(dt) {
   if (build.mode === "fight") {
     build.modeTimer -= dt;
     if (build.modeTimer <= 0 || build.throws >= build.throwsGoal) startBuild();
+  } else if (build.breakActive) {
+    build.breakDur -= dt;
+    if (build.breakDur <= 0) endBreak();
+  } else {
+    build.breakT -= dt;
+    if (build.breakT <= 0) {
+      const admiring = cast.some((ch) => ch.state === "admire");
+      if (admiring) build.breakT = 1; // let them finish admiring first
+      else startBreak();
+    }
   }
 
   cast.forEach((ch, i) => updateChar(ch, i, dt));
 
-  if (build.mode !== "fight") return;
+  if (!isFight()) return;
 
   if (ball.state === "flying") {
     ball.t += dt / ball.T;
@@ -1282,6 +1406,36 @@ function updateFight(dt) {
     });
     if (chaser >= 0) cast[chaser].state = "chase";
   }
+}
+
+function startBreak() {
+  build.breakActive = true;
+  build.breakDur = rand(7, 13);
+  ball.state = "held";
+  ball.owner = 2;
+  ball.aimAt = -1;
+  ball.volleys = 0;
+  cast.forEach((ch, i) => {
+    if (ch.role === "adult") return;
+    ch.state = "wander";
+    ch.timer = rand(0.5, 1.5);
+    ch.goalX = ch.x;
+    ch.carrying = false;
+    ch.throwIn = i === 2 ? 0.3 : rand(0.8, 2);
+  });
+}
+
+function endBreak() {
+  build.breakActive = false;
+  build.breakT = rand(16, 30);
+  ball.state = "held";
+  ball.owner = 2;
+  cast.forEach((ch) => {
+    if (ch.role === "adult") return;
+    ch.state = "toPile";
+    ch.goalX = pickPileSpot(ch.x);
+    ch.carrying = false;
+  });
 }
 
 function drawFinishedSnowmen(c) {
@@ -1384,7 +1538,7 @@ function updateSnowmen(dt) {
 }
 
 function drawBall(c) {
-  if (build.mode !== "fight") return;
+  if (!isFight()) return;
   const u = kidU();
   let bx, by;
   if (ball.state === "held") {
@@ -1416,6 +1570,7 @@ function drawFight(c, t, dt) {
     if (ch.state === "windup") pose = "throw";
     else if (ch.state === "collect" || ch.state === "carry" || ch.state === "addPatch") pose = "catch";
     else if (ch.state === "shovel") pose = "shovel";
+    else if (ch.state === "toBarrowSpot" || ch.state === "loadBarrow" || ch.state === "pushBarrow" || ch.state === "dumpBarrow") pose = "barrow";
     else if (ch.state === "sit") pose = "sit";
     drawChar(c, ch, pose);
     if (ch.carrying) {
@@ -1993,10 +2148,10 @@ function endDrag(e) {
   const ch = drag.ch;
   drag.ch = null;
   drag.id = -1;
-  if (build.mode === "build" && ch.role !== "adult") {
+  if (build.mode === "build" && !build.breakActive && ch.role !== "adult") {
     ch.state = "toPile";
     ch.goalX = pickPileSpot(ch.x);
-  } else if (ball.state === "held" && ball.owner === cast.indexOf(ch)) {
+  } else if (isFight() && ball.state === "held" && ball.owner === cast.indexOf(ch)) {
     ch.state = "windup"; // still holding the ball — throw it right away
     ch.timer = 0.25;
   } else {
