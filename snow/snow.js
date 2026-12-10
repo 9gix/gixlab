@@ -421,14 +421,14 @@ function drawSnowFigure(c, x, baseY, R, decorate, pb, pm, ph) {
   } else {
     // growing snowman: each ball swells in place, stacked on the one below
     if (B > 0) {
-      rb = R * (0.3 + 0.7 * B);
+      rb = R * (0.1 + 0.9 * B);
       c.beginPath(); c.arc(x, baseY - rb, rb, 0, Math.PI * 2); c.fill();
       if (M > 0) {
-        const rm = R * 0.72 * (0.3 + 0.7 * M);
+        const rm = R * 0.72 * (0.15 + 0.85 * M);
         const midY = baseY - 2 * rb - 0.76 * rm;
         c.beginPath(); c.arc(x, midY, rm, 0, Math.PI * 2); c.fill();
         if (Hg > 0) {
-          const rh = R * 0.5 * (0.3 + 0.7 * Hg);
+          const rh = R * 0.5 * (0.15 + 0.85 * Hg);
           const headY = midY - rm - 0.84 * rh;
           c.beginPath(); c.arc(x, headY, rh, 0, Math.PI * 2); c.fill();
         }
@@ -502,16 +502,18 @@ function drawSnowman(c, x) {
 }
 
 function drawBuildSnowman(c, dt) {
-  if (build.mode !== "build") return;
-  if (build.stage <= 0 && build.pb < 0.01 && build.pm < 0.01 && build.ph < 0.01) return;
-  // ease each ball's size so every patch grows it smoothly
-  build.pb += (build.pbt - build.pb) * Math.min(1, dt * 3.5);
-  build.pm += (build.pmt - build.pm) * Math.min(1, dt * 3.5);
-  build.ph += (build.pht - build.ph) * Math.min(1, dt * 3.5);
-  const R = H * 0.038;
+  if (build.mode !== "build" || build.snow <= 0) return;
+  // growth is driven by the snow amount at hand, eased so each grab swells it
+  const pbt = Math.min(1, build.snow / (build.total * 0.55));
+  const pmt = Math.min(1, Math.max(0, (build.snow - build.total * 0.55) / (build.total * 0.25)));
+  const pht = Math.min(1, Math.max(0, (build.snow - build.total * 0.8) / (build.total * 0.15)));
+  build.pb += (pbt - build.pb) * Math.min(1, dt * 3);
+  build.pm += (pmt - build.pm) * Math.min(1, dt * 3);
+  build.ph += (pht - build.ph) * Math.min(1, dt * 3);
+  const R = H * 0.038 * build.sf;
   const col = Math.max(0, Math.min(W - 1, build.x | 0));
   const baseY = H - Math.min(drifts[col] || 0, R * 0.5); // grounded, never perched
-  drawSnowFigure(c, build.x, baseY, R, build.phase >= 4, build.pb, build.pm, build.ph);
+  drawSnowFigure(c, build.x, baseY, R, buildPhase() >= 4, build.pb, build.pm, build.ph);
 }
 
 // steep or top-heavy piles slump: snow transfers from the peak to lower neighbors
@@ -562,11 +564,12 @@ const cast = [
 cast.forEach((ch) => {
   ch.x = 0; ch.dir = 1; ch.state = "wander"; ch.timer = 0; ch.goalX = 0;
   ch.walk = 0; ch.throwIn = 0; ch.moving = false; ch.carrying = false;
-  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0; ch.aimAt = -1;
+  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0; ch.aimAt = -1; ch.carryAmount = 0;
 });
 
 const ball = { state: "held", owner: 2, x: 0, y: 0, t: 0, T: 0.9, r: 0.45, arc: 0.02, thrower: 2, aimAt: -1, volleys: 0, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
-const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, phase: 1, stage: 0, phasePatches: 6, pb: 0, pm: 0, ph: 0, pbt: 0, pmt: 0, pht: 0 };
+const SNOW_TOTAL = 34000; // snow units for a full-size snowman
+const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, snow: 0, total: SNOW_TOTAL, sf: 1, pb: 0, pm: 0, ph: 0 };
 
 function kidBounds() {
   return [H * 0.05, W - H * 0.05];
@@ -643,17 +646,35 @@ function pickClearSpot() {
 }
 
 function pickPileSpot(fromX) {
-  // nearest pile first — no wasted trekking across the scene
+  // nearest meaningful pile first — no wasted trekking across the scene
   let best = -1, bd = Infinity;
   for (let i = 1; i < W - 1; i++) {
-    if (drifts[i] <= 1.5) continue;
+    if (drifts[i] <= 4) continue;
     const d = Math.abs(i - fromX);
     if (d < bd) { bd = d; best = i; }
   }
   return best >= 0 ? best : rand(W * 0.06, W * 0.94);
 }
 
+// growth phases follow the snow amount: belly → top belly → head → decorate
+function buildPhase() {
+  if (build.snow < build.total * 0.55) return 1;
+  if (build.snow < build.total * 0.8) return 2;
+  if (build.snow < build.total * 0.95) return 3;
+  return 4;
+}
+
 function pickShovelSpot() {
+  // in build mode, shovel near the snowman so the moved pile speeds up building
+  if (build.mode === "build") {
+    const near = H * 0.12;
+    for (let i = 0; i < 8; i++) {
+      const x = build.x + rand(-near, near);
+      if (x < W * 0.05 || x > W * 0.95) continue;
+      const col = Math.max(0, Math.min(W - 1, x | 0));
+      if (drifts[col] > 2) return x;
+    }
+  }
   for (let i = 0; i < 8; i++) {
     const x = rand(W * 0.05, W * 0.95);
     const col = Math.max(0, Math.min(W - 1, x | 0));
@@ -665,11 +686,10 @@ function pickShovelSpot() {
 function startBuild() {
   build.mode = "build";
   build.x = pickClearSpot();
-  build.phase = 1;
-  build.stage = 0;
-  build.phasePatches = randInt(5, 7);
+  build.sf = Math.random() < 0.4 ? rand(0.55, 0.8) : 1; // sometimes a smaller snowman
+  build.total = SNOW_TOTAL * build.sf * build.sf;
+  build.snow = 0;
   build.pb = 0; build.pm = 0; build.ph = 0;
-  build.pbt = 0; build.pmt = 0; build.pht = 0;
   ball.state = "held";
   ball.owner = 2;
   cast.forEach((ch) => {
@@ -881,13 +901,48 @@ function clearPulse(x, r, power) {
   const p = power || 0.85;
   const L = Math.max(1, (x - rr) | 0);
   const R = Math.min(W - 2, (x + rr) | 0);
+  let vol = 0;
   for (let i = L; i <= R; i++) {
     const oldD = drifts[i];
     if (oldD <= 0.5) continue;
     const newD = oldD * p;
     pileCtx.clearRect(i - 4, H - oldD - 12, 8, oldD - newD + 13);
     drifts[i] = newD;
+    vol += oldD - newD;
   }
+  return vol;
+}
+
+// the shovel doesn't clear — it moves the pile a few steps ahead
+function shovelMove(ch, u) {
+  const r1 = u * 2.2;
+  const L = Math.max(1, (ch.x - r1) | 0);
+  const Rr = Math.min(W - 2, (ch.x + r1) | 0);
+  let vol = 0;
+  for (let i = L; i <= Rr; i++) {
+    const oldD = drifts[i];
+    if (oldD <= 0.5) continue;
+    const newD = oldD * 0.45;
+    pileCtx.clearRect(i - 2, H - oldD - 12, 5, oldD - newD + 13);
+    drifts[i] = newD;
+    vol += oldD - newD;
+    baseBand(i);
+  }
+  const dx = ch.dir * u * 3.2;
+  const r2 = u * 1.8;
+  const c0 = Math.max(1, (ch.x + dx - r2) | 0);
+  const c1 = Math.min(W - 2, (ch.x + dx + r2) | 0);
+  const spread = vol / Math.max(1, c1 - c0 + 1);
+  for (let i = c0; i <= c1; i++) {
+    const add = Math.min(spread, Math.max(0, capAt(i) - drifts[i]));
+    if (add > 0.2) {
+      drifts[i] += add;
+      stamp(i, H - drifts[i] - 1, rand(1, 2));
+      baseBand(i);
+    }
+  }
+  const dcol = Math.max(0, Math.min(W - 1, (ch.x + dx) | 0));
+  impactPuff(ch.x + dx, H - drifts[dcol], 4);
 }
 
 // the word buried under snow? then everyone targets santa to get it cleared
@@ -1034,10 +1089,11 @@ function updateChar(ch, i, dt) {
       } else {
         // gathered snow → carry it to the snowman; the grab scales with the phase
         const col = Math.max(0, Math.min(W - 1, ch.x | 0));
-        const grab = build.phase === 1 ? [4.5, 0.7]
-          : build.phase === 2 ? [3.5, 0.75]
-          : build.phase === 3 ? [2.8, 0.8] : [2, 0.85];
-        clearPulse(ch.x, u * grab[0], grab[1]);
+        const phase = buildPhase();
+        const grab = phase === 1 ? [4.5, 0.7]
+          : phase === 2 ? [3.5, 0.75]
+          : phase === 3 ? [2.8, 0.8] : [2, 0.85];
+        ch.carryAmount = clearPulse(ch.x, u * grab[0], grab[1]);
         impactPuff(ch.x, H - drifts[col] - u, 3);
         ch.carrying = true;
         ch.state = "carry";
@@ -1056,30 +1112,19 @@ function updateChar(ch, i, dt) {
     ch.moving = false;
     if (ch.timer <= 0) {
       ch.carrying = false;
-      build.stage++;
-      if (build.phase === 1) build.pbt = build.stage / build.phasePatches;
-      else if (build.phase === 2) build.pmt = build.stage / build.phasePatches;
-      else if (build.phase === 3) build.pht = build.stage / build.phasePatches;
+      // the snow at hand goes into the snowman — belly first, then top, then head
+      build.snow += ch.carryAmount || 0;
       const col = Math.max(0, Math.min(W - 1, build.x | 0));
       impactPuff(build.x, H - drifts[col] - H * 0.03, 4);
-      if (build.stage >= build.phasePatches) {
-        if (build.phase === 4) {
-          finishedSnowmen.push({ f: build.x / W, tilt: 0, state: "stand", dir: 1, wob: 0, prevL: -1, prevR: -1, grace: 4 }); // permanent fixture from here on
-          cast.forEach((kk, ii) => {
-            if (kk.role === "adult") return;
-            kk.state = "admire";
-            kk.timer = 3;
-            kk.carrying = false;
-            kk.goalX = build.x + (ii === 2 ? -1 : 1) * 2.6 * u;
-          });
-        } else {
-          // belly done → top belly → head → decorate
-          build.phase++;
-          build.stage = 0;
-          build.phasePatches = build.phase === 2 ? randInt(3, 4) : build.phase === 3 ? randInt(2, 3) : 1;
-          ch.state = "toPile";
-          ch.goalX = pickPileSpot(ch.x);
-        }
+      if (build.snow >= build.total) {
+        finishedSnowmen.push({ f: build.x / W, s: build.sf, tilt: 0, state: "stand", dir: 1, wob: 0, prevL: -1, prevR: -1, grace: 4 }); // permanent fixture from here on
+        cast.forEach((kk, ii) => {
+          if (kk.role === "adult") return;
+          kk.state = "admire";
+          kk.timer = 3;
+          kk.carrying = false;
+          kk.goalX = build.x + (ii === 2 ? -1 : 1) * 2.6 * u;
+        });
       } else {
         ch.state = "toPile";
         ch.goalX = pickPileSpot(ch.x);
@@ -1090,8 +1135,7 @@ function updateChar(ch, i, dt) {
     if (!ch.moving) {
       ch.state = "shovel";
       ch.timer = 1.2;
-      clearPulse(ch.x, u * 4.5, 0.55);
-      impactPuff(ch.x + ch.dir * u, baseYOf(ch) - u, 4);
+      shovelMove(ch, u);
     }
   } else if (ch.state === "shovel") {
     ch.timer -= dt;
@@ -1161,6 +1205,18 @@ function updateFight(dt) {
       if (ball.hitSanta) {
         santa.distractT = 2.5; // hit! santa gets distracted and dips toward the text
         impactPuff(ball.to.x, ball.to.y, 8);
+        // presents might tumble out of the net
+        const nDrops = randInt(5);
+        for (let k = 0; k < nDrops; k++) {
+          santaDrops.push({
+            x: santa.x - santa.dir * rand(28, 58),
+            y: santa.y + rand(-2, 8),
+            vx: rand(-25, 25) - santa.dir * 15,
+            vy: rand(-15, 5),
+            col: ["#ef4444", "#4ade80", "#60a5fa", "#fbbf24", "#f472b6", "#a78bfa"][randInt(6)],
+            size: rand(4.5, 7.5),
+          });
+        }
         ball.x = ball.to.x;
         ball.y = ball.to.y;
         ball.state = "falling";
@@ -1229,9 +1285,9 @@ function updateFight(dt) {
 }
 
 function drawFinishedSnowmen(c) {
-  const R = H * 0.038;
   finishedSnowmen.forEach((s) => {
     if (s.state === "gone") return;
+    const R = H * 0.038 * (s.s || 1);
     const x = s.f * W;
     const col = Math.max(0, Math.min(W - 1, x | 0));
     // grounded: sink into the pile, never perch above it
@@ -1246,9 +1302,9 @@ function drawFinishedSnowmen(c) {
 }
 
 function updateSnowmen(dt) {
-  const R = H * 0.038;
   finishedSnowmen.forEach((s) => {
     if (s.state === "gone") return;
+    const R = H * 0.038 * (s.s || 1);
     if (s.state === "topple") {
       s.tilt += dt * 2.4;
       if (s.tilt >= 1.5) {
@@ -1391,8 +1447,10 @@ function drawFight(c, t, dt) {
 }
 // --- santa on the fly ---
 const santa = { x: -130, dir: 1, yBase: 0, y: 0, distractT: 0, speed: 80, phase: 0, trail: [], lastTrail: 0 };
+const santaDrops = []; // presents tumbling out of the net
 
 function resetSanta() {
+  santaDrops.length = 0;
   santa.dir = Math.random() < 0.5 ? 1 : -1;
   santa.x = santa.dir > 0 ? -130 : W + 130;
   // normally avoid the message text: fly above it or well below it
@@ -1432,6 +1490,22 @@ function updateSanta(t, dt) {
   }
   for (const p of santa.trail) p.life -= dt * 0.55;
   santa.trail = santa.trail.filter((p) => p.life > 0);
+
+  // presents falling out of the net
+  for (let i = santaDrops.length - 1; i >= 0; i--) {
+    const p = santaDrops[i];
+    p.vy += 230 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    const col = Math.max(0, Math.min(W - 1, p.x | 0));
+    if (p.y >= H - drifts[col] - p.size * 0.5) {
+      stamp(p.x, H - drifts[col] - p.size, rand(1.5, 2.5));
+      impactPuff(p.x, H - drifts[col], 3);
+      santaDrops.splice(i, 1);
+    } else if (p.y > H + 30) {
+      santaDrops.splice(i, 1);
+    }
+  }
 }
 
 // top of the snow piled on the text at x; H when the text carries no snow
@@ -1487,6 +1561,18 @@ function drawSanta(c, t) {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+
+  // presents tumbling out of the net
+  for (const p of santaDrops) {
+    ctx.fillStyle = p.col;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - p.size / 2);
+    ctx.lineTo(p.x, p.y + p.size / 2);
+    ctx.stroke();
+  }
 
   const y = santa.y;
   const s = Math.max(0.8, Math.min(1.4, H / 700));
@@ -1551,35 +1637,46 @@ function drawSanta(c, t) {
   c.fillStyle = "#fbbf24";
   drawStar(c, -9, 8.5, 5, 2.6, 1.1);
 
-  // very long sack of presents trailing behind the sleigh
-  c.fillStyle = "#9a6b3f";
+  // net bag of presents trailing behind the sleigh
+  const bagItems = [
+    { x: -29, y: 1, c: "#ef4444" }, { x: -37, y: 4, c: "#4ade80" },
+    { x: -45, y: 0, c: "#60a5fa" }, { x: -53, y: 3, c: "#fbbf24" },
+    { x: -33, y: 7, c: "#a78bfa" }, { x: -49, y: 7, c: "#f472b6" },
+  ];
+  bagItems.forEach((p) => {
+    c.fillStyle = p.c;
+    c.fillRect(p.x - 2.6, p.y - 2.6, 5.2, 5.2);
+    c.strokeStyle = "rgba(255,255,255,0.75)";
+    c.lineWidth = 0.7;
+    c.beginPath();
+    c.moveTo(p.x, p.y - 2.6); c.lineTo(p.x, p.y + 2.6);
+    c.stroke();
+  });
+  // net mesh
+  c.strokeStyle = "rgba(222,205,170,0.75)";
+  c.lineWidth = 0.7;
   c.beginPath();
-  c.moveTo(-20, 2);
-  c.quadraticCurveTo(-26, -8, -36, -6);
-  c.quadraticCurveTo(-44, -4, -48, -8);
-  c.quadraticCurveTo(-56, -12, -62, -4);
-  c.quadraticCurveTo(-67, 3, -59, 8);
-  c.quadraticCurveTo(-48, 12, -38, 10);
-  c.quadraticCurveTo(-28, 10, -20, 8);
-  c.closePath();
-  c.fill();
-  // rope ties
-  c.strokeStyle = "#6b4423";
-  c.lineWidth = 1.2;
-  c.beginPath();
-  c.moveTo(-34, -6); c.lineTo(-33, 9);
-  c.moveTo(-52, -9); c.lineTo(-51, 7);
+  for (let gx = -60; gx <= -26; gx += 5) {
+    c.moveTo(gx, -7); c.lineTo(gx + 5, 11);
+    c.moveTo(gx + 5, -7); c.lineTo(gx, 11);
+  }
   c.stroke();
-  // presents peeking out of the sack
-  c.fillStyle = "#22c55e";
-  c.fillRect(-42, -12, 5, 4.5);
-  c.strokeStyle = "#fbbf24";
-  c.lineWidth = 0.8;
-  c.beginPath(); c.moveTo(-39.5, -12); c.lineTo(-39.5, -7.5); c.stroke();
-  c.fillStyle = "#60a5fa";
-  c.fillRect(-57, -13, 4.5, 4);
-  c.strokeStyle = "#ef4444";
-  c.beginPath(); c.moveTo(-54.8, -13); c.lineTo(-54.8, -9); c.stroke();
+  // bag outline
+  c.strokeStyle = "rgba(222,205,170,0.9)";
+  c.lineWidth = 1;
+  c.beginPath();
+  c.moveTo(-22, 0);
+  c.quadraticCurveTo(-30, -8, -40, -5);
+  c.quadraticCurveTo(-50, -9, -58, -3);
+  c.quadraticCurveTo(-65, 3, -57, 8);
+  c.quadraticCurveTo(-46, 12, -36, 9);
+  c.quadraticCurveTo(-27, 9, -22, 6);
+  c.closePath();
+  c.stroke();
+  // rope tie at the sleigh
+  c.strokeStyle = "#8b5a2b";
+  c.lineWidth = 1.4;
+  c.beginPath(); c.moveTo(-23, -1); c.lineTo(-21, 7); c.stroke();
 
   // santa: suit, belt, face, beard, hat
   c.fillStyle = "#dc2626";
