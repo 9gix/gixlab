@@ -538,9 +538,9 @@ function drawBuildSnowman(c, dt) {
   const pbt = Math.min(1, build.snow / (build.total * 0.55));
   const pmt = Math.min(1, Math.max(0, (build.snow - build.total * 0.55) / (build.total * 0.25)));
   const pht = Math.min(1, Math.max(0, (build.snow - build.total * 0.8) / (build.total * 0.15)));
-  build.pb += (pbt - build.pb) * Math.min(1, dt * 3);
-  build.pm += (pmt - build.pm) * Math.min(1, dt * 3);
-  build.ph += (pht - build.ph) * Math.min(1, dt * 3);
+  build.pb += (pbt - build.pb) * Math.min(1, dt * 5);
+  build.pm += (pmt - build.pm) * Math.min(1, dt * 5);
+  build.ph += (pht - build.ph) * Math.min(1, dt * 5);
   const R = H * 0.038 * build.sf;
   const col = Math.max(0, Math.min(W - 1, build.x | 0));
   const baseY = H - Math.min(drifts[col] || 0, R * 0.5); // grounded, never perched
@@ -612,7 +612,7 @@ cast.forEach((ch) => {
 });
 
 const ball = { state: "held", owner: 2, x: 0, y: 0, t: 0, T: 0.9, r: 0.45, arc: 0.02, thrower: 2, aimAt: -1, volleys: 0, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
-const SNOW_TOTAL = 28000; // snow units for a full-size snowman
+const SNOW_TOTAL = 9000; // snow units for a full-size snowman
 const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, snow: 0, total: SNOW_TOTAL, sf: 1, pb: 0, pm: 0, ph: 0, dec: null, breakActive: false, breakT: 18, breakDur: 0 };
 
 function isFight() { return build.mode === "fight" || build.breakActive; }
@@ -624,13 +624,15 @@ function haulingSledge() {
 
 // the most distant meaningful pile — Eugene hauls the far snow in
 function pickHaulSpot() {
+  const [lo, hi] = kidBounds();
   let best = -1, bd = -1;
   for (let i = 1; i < W - 1; i++) {
     if (drifts[i] <= 4) continue;
     const d = Math.abs(i - build.x);
     if (d > bd) { bd = d; best = i; }
   }
-  return best >= 0 ? best : rand(W * 0.05, W * 0.95);
+  // clamp to reachable ground — far enough is enough, no march to the very edge
+  return best >= 0 ? Math.max(lo, Math.min(hi, best)) : rand(lo + 10, hi - 10);
 }
 
 function kidBounds() {
@@ -710,13 +712,15 @@ function pickClearSpot() {
 
 function pickPileSpot(fromX) {
   // nearest meaningful pile first — no wasted trekking across the scene
+  const [lo, hi] = kidBounds();
   let best = -1, bd = Infinity;
   for (let i = 1; i < W - 1; i++) {
     if (drifts[i] <= 4) continue;
     const d = Math.abs(i - fromX);
     if (d < bd) { bd = d; best = i; }
   }
-  return best >= 0 ? best : rand(W * 0.06, W * 0.94);
+  // clamp to reachable ground so nobody stalls at the edge
+  return best >= 0 ? Math.max(lo, Math.min(hi, best)) : rand(lo + 10, hi - 10);
 }
 
 // growth phases follow the snow amount: belly → top belly → head → decorate
@@ -728,22 +732,23 @@ function buildPhase() {
 }
 
 function pickShovelSpot() {
+  const [lo, hi] = kidBounds();
   // in build mode, shovel near the snowman so the moved pile speeds up building
   if (build.mode === "build") {
     const near = H * 0.12;
     for (let i = 0; i < 8; i++) {
       const x = build.x + rand(-near, near);
-      if (x < W * 0.05 || x > W * 0.95) continue;
+      if (x < lo || x > hi) continue;
       const col = Math.max(0, Math.min(W - 1, x | 0));
       if (drifts[col] > 2) return x;
     }
   }
   for (let i = 0; i < 8; i++) {
-    const x = rand(W * 0.05, W * 0.95);
+    const x = rand(lo, hi);
     const col = Math.max(0, Math.min(W - 1, x | 0));
     if (drifts[col] > 2) return x;
   }
-  return rand(W * 0.05, W * 0.95);
+  return rand(lo, hi);
 }
 
 function startBuild() {
