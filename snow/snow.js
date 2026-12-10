@@ -609,7 +609,7 @@ const cast = [
 cast.forEach((ch) => {
   ch.x = 0; ch.dir = 1; ch.state = "wander"; ch.timer = 0; ch.goalX = 0;
   ch.walk = 0; ch.throwIn = 0; ch.moving = false; ch.carrying = false;
-  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0; ch.aimAt = -1; ch.carryAmount = 0; ch.load = 0;
+  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0; ch.aimAt = -1; ch.carryAmount = 0; ch.load = 0; ch.pendingThrowBack = null;
 });
 
 const ball = { state: "held", owner: 2, x: 0, y: 0, t: 0, T: 0.9, r: 0.45, arc: 0.02, thrower: 2, aimAt: -1, volleys: 0, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
@@ -670,6 +670,7 @@ function resetFight() {
     ch.baseYS = H;
     ch.aimAt = -1;
     ch.load = 0;
+    ch.pendingThrowBack = null;
     ch.throwIn = rand(0.8, 2) + i * 0.7;
   });
   ball.state = "held";
@@ -1155,6 +1156,15 @@ function updateChar(ch, i, dt) {
   if (ch.state === "drag") {
     ch.moving = false;
     return; // position and facing are driven by the pointer
+  }
+
+  // finished the task? now throw the viewer's snowball back
+  if (ch.pendingThrowBack && (ch.state === "wander" || ch.state === "play" || ch.state === "admire" || ch.state === "sit")) {
+    const tb = ch.pendingThrowBack;
+    ch.pendingThrowBack = null;
+    const hp = handPos(ch, "throw");
+    throwBackBall(hp.x, hp.y, tb.x, H + 6);
+    ch.jumpT = 0.5;
   }
 
   // a fight started while he was hauling snow — drop the barrow and join in
@@ -1867,20 +1877,28 @@ function drawFight(c, t, dt) {
   // viewer's snowballs
   for (let i = userBalls.length - 1; i >= 0; i--) {
     const b = userBalls[i];
+    b.age = (b.age || 0) + dt;
     b.vy += 430 * dt;
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     if (b.x < -40 || b.x > W + 40) { userBalls.splice(i, 1); continue; }
-    if (!b.throwBack) {
-      // hit a person → they may throw it back
+    if (!b.throwBack && b.age > 0.12) {
+      // hit a person → they may throw it back once their task is done
       let hit = false;
       for (const ch of cast) {
         const u = kidU() * ch.scale;
         if (Math.abs(b.x - ch.x) < u * 1.3 && b.y > ch.baseYS - 5.5 * u && b.y < ch.baseYS + u * 1.5) {
           if (Math.random() < 0.7) {
-            const hp = handPos(ch, "throw");
-            throwBackBall(hp.x, hp.y, b.fromX, H + 6);
-            ch.jumpT = 0.5;
+            const working = ch.state === "toBarrowSpot" || ch.state === "loadBarrow" ||
+              ch.state === "pushBarrow" || ch.state === "dumpBarrow" || ch.state === "toPile" ||
+              ch.state === "carry" || ch.state === "addPatch" || ch.state === "toShovel" || ch.state === "shovel";
+            if (working) {
+              ch.pendingThrowBack = { x: b.fromX }; // finish the haul first, then throw back
+            } else {
+              const hp = handPos(ch, "throw");
+              throwBackBall(hp.x, hp.y, b.fromX, H + 6);
+              ch.jumpT = 0.5;
+            }
           }
           impactPuff(b.x, b.y, 3);
           hit = true;
@@ -1897,7 +1915,7 @@ function drawFight(c, t, dt) {
       }
     }
     const col = Math.max(0, Math.min(W - 1, b.x | 0));
-    if (b.y >= H - drifts[col] - b.r * 0.5) {
+    if (b.vy > 0 && b.y >= H - drifts[col] - b.r * 0.5) {
       stamp(b.x, H - drifts[col] - b.r, rand(1.5, 2.5));
       impactPuff(b.x, H - drifts[col], 3);
       userBalls.splice(i, 1);
