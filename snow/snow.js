@@ -83,6 +83,23 @@ function makeCrystal() {
 }
 const crystalSprite = makeCrystal();
 
+// solid-core sprite for the pile: snow sits ON the surface, no halo gap
+function makePileSprite() {
+  const s = document.createElement("canvas");
+  s.width = s.height = 64;
+  const c = s.getContext("2d");
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.5, "rgba(252,254,255,0.98)");
+  g.addColorStop(0.72, "rgba(240,246,255,0.75)");
+  g.addColorStop(0.88, "rgba(230,240,255,0.25)");
+  g.addColorStop(1, "rgba(230,240,255,0)");
+  c.fillStyle = g;
+  c.fillRect(0, 0, 64, 64);
+  return s;
+}
+const pileSprite = makePileSprite();
+
 // depth layers: [count, size range, fall speed px/s, base alpha]
 const LAYERS = [
   { count: 260, size: [0.6, 1.3], speed: [18, 32], alpha: 0.35 },
@@ -349,6 +366,256 @@ function buildTreeCanvas() {
   const c = treeCanvas.getContext("2d");
   drawTree(c);
   drawPresents(c);
+  drawSnowman(c, snowmanX());
+}
+
+// --- snowman ---
+function snowmanX() {
+  const cx = W * 0.5;
+  const tw = H * 0.21;
+  return Math.max(cx - tw * 1.35, H * 0.09);
+}
+
+function drawSnowman(c, x) {
+  const R = H * 0.04;
+  const baseY = H;
+
+  // three snowballs
+  c.fillStyle = "#f4f7fc";
+  c.beginPath(); c.arc(x, baseY - R, R, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.arc(x, baseY - R * 2.55, R * 0.72, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.arc(x, baseY - R * 3.85, R * 0.5, 0, Math.PI * 2); c.fill();
+  // soft shading on the underside
+  c.fillStyle = "rgba(185,200,228,0.35)";
+  c.beginPath(); c.ellipse(x, baseY - R * 0.35, R * 0.85, R * 0.4, 0, 0, Math.PI); c.fill();
+
+  // twig arms
+  c.strokeStyle = "#6b4a2f";
+  c.lineWidth = Math.max(1.5, R * 0.09);
+  c.lineCap = "round";
+  c.beginPath();
+  c.moveTo(x - R * 0.6, baseY - R * 2.5); c.lineTo(x - R * 1.5, baseY - R * 3.1);
+  c.moveTo(x - R * 1.2, baseY - R * 2.9); c.lineTo(x - R * 1.35, baseY - R * 3.4);
+  c.moveTo(x + R * 0.6, baseY - R * 2.5); c.lineTo(x + R * 1.5, baseY - R * 3.0);
+  c.stroke();
+
+  // coal: eyes, smile, buttons
+  c.fillStyle = "#1f2937";
+  c.beginPath(); c.arc(x - R * 0.18, baseY - R * 3.95, R * 0.06, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.arc(x + R * 0.18, baseY - R * 3.95, R * 0.06, 0, Math.PI * 2); c.fill();
+  for (let i = -2; i <= 2; i++) {
+    c.beginPath();
+    c.arc(x + i * R * 0.09, baseY - R * 3.7 + Math.abs(i) * R * 0.035, R * 0.035, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.beginPath(); c.arc(x, baseY - R * 2.3, R * 0.07, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.arc(x, baseY - R * 2.72, R * 0.07, 0, Math.PI * 2); c.fill();
+
+  // carrot nose
+  c.fillStyle = "#f97316";
+  c.beginPath();
+  c.moveTo(x, baseY - R * 3.88);
+  c.lineTo(x + R * 0.52, baseY - R * 3.8);
+  c.lineTo(x, baseY - R * 3.74);
+  c.closePath();
+  c.fill();
+
+  // scarf
+  c.strokeStyle = "#dc2626";
+  c.lineWidth = R * 0.22;
+  c.beginPath();
+  c.moveTo(x - R * 0.45, baseY - R * 3.42);
+  c.quadraticCurveTo(x, baseY - R * 3.26, x + R * 0.45, baseY - R * 3.42);
+  c.stroke();
+  c.beginPath();
+  c.moveTo(x + R * 0.3, baseY - R * 3.34);
+  c.lineTo(x + R * 0.44, baseY - R * 2.88);
+  c.stroke();
+
+  // santa hat
+  c.fillStyle = "#dc2626";
+  c.beginPath();
+  c.moveTo(x - R * 0.42, baseY - R * 4.22);
+  c.lineTo(x + R * 0.42, baseY - R * 4.22);
+  c.lineTo(x + R * 0.16, baseY - R * 4.95);
+  c.closePath();
+  c.fill();
+  c.fillStyle = "#ffffff";
+  c.fillRect(x - R * 0.48, baseY - R * 4.32, R * 0.96, R * 0.18);
+  c.beginPath(); c.arc(x + R * 0.2, baseY - R * 5.0, R * 0.15, 0, Math.PI * 2); c.fill();
+}
+
+// --- kids snowball fight ---
+const kidU = () => H * 0.012;
+const fight = { t: 0, dir: 1 };
+const puffs = [];
+const FIGHT_PERIOD = 1.5;
+
+function kidsX() {
+  const cx = W * 0.5;
+  const tw = H * 0.21;
+  const x2 = Math.min(cx + tw * 1.85, W - H * 0.05);
+  const x1 = Math.max(x2 - tw * 0.7, cx + tw * 0.9);
+  return { x1, x2 };
+}
+
+function handPos(kidX, dir, pose) {
+  const u = kidU();
+  const shoulderY = H - 4.4 * u;
+  return pose === "throw"
+    ? { x: kidX - dir * 1.6 * u, y: shoulderY - 0.9 * u }
+    : { x: kidX + dir * 1.7 * u, y: shoulderY - 0.2 * u };
+}
+
+function drawKid(c, x, dir, coat, hat, pose) {
+  const u = kidU();
+  const baseY = H;
+  const hipY = baseY - 2.4 * u;
+  const shoulderY = baseY - 4.4 * u;
+  const headY = baseY - 5.6 * u;
+
+  c.save();
+  c.translate(x, 0);
+  c.scale(dir, 1); // drawn facing right, mirrored by dir
+
+  // legs + boots
+  c.strokeStyle = "#374151";
+  c.lineWidth = u * 0.5;
+  c.lineCap = "round";
+  c.beginPath();
+  c.moveTo(-0.4 * u, hipY); c.lineTo(-0.7 * u, baseY - 0.3 * u);
+  c.moveTo(0.4 * u, hipY); c.lineTo(0.8 * u, baseY - 0.3 * u);
+  c.stroke();
+  c.fillStyle = "#1f2937";
+  c.beginPath(); c.ellipse(-0.7 * u, baseY - 0.15 * u, 0.55 * u, 0.3 * u, 0, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.ellipse(0.8 * u, baseY - 0.15 * u, 0.55 * u, 0.3 * u, 0, 0, Math.PI * 2); c.fill();
+
+  // coat
+  c.fillStyle = coat;
+  c.beginPath();
+  c.ellipse(0, (hipY + shoulderY) / 2, 1.05 * u, (hipY - shoulderY) / 2 + 0.3 * u, 0, 0, Math.PI * 2);
+  c.fill();
+
+  // arms + mittens
+  c.strokeStyle = coat;
+  c.lineWidth = u * 0.45;
+  c.beginPath();
+  if (pose === "throw") {
+    c.moveTo(-0.6 * u, shoulderY + 0.4 * u); c.lineTo(-1.6 * u, shoulderY - 0.9 * u);
+    c.moveTo(0.6 * u, shoulderY + 0.4 * u); c.lineTo(1.5 * u, shoulderY + 0.9 * u);
+  } else {
+    c.moveTo(-0.6 * u, shoulderY + 0.4 * u); c.lineTo(-1.4 * u, shoulderY + 1.0 * u);
+    c.moveTo(0.6 * u, shoulderY + 0.4 * u); c.lineTo(1.7 * u, shoulderY - 0.2 * u);
+  }
+  c.stroke();
+  c.fillStyle = hat;
+  if (pose === "throw") {
+    c.beginPath(); c.arc(-1.6 * u, shoulderY - 0.9 * u, 0.4 * u, 0, Math.PI * 2); c.fill();
+  } else {
+    c.beginPath(); c.arc(1.7 * u, shoulderY - 0.2 * u, 0.4 * u, 0, Math.PI * 2); c.fill();
+  }
+
+  // head
+  c.fillStyle = "#fde8d0";
+  c.beginPath(); c.arc(0, headY, 1.05 * u, 0, Math.PI * 2); c.fill();
+  c.fillStyle = "#1f2937";
+  c.beginPath(); c.arc(0.35 * u, headY - 0.15 * u, 0.12 * u, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = "#1f2937";
+  c.lineWidth = 0.1 * u;
+  c.beginPath(); c.arc(0.3 * u, headY + 0.35 * u, 0.3 * u, 0.2, Math.PI - 0.6); c.stroke();
+
+  // beanie + pompom
+  c.fillStyle = hat;
+  c.beginPath();
+  c.arc(0, headY - 0.25 * u, 1.05 * u, Math.PI, 0);
+  c.fill();
+  c.fillRect(-1.05 * u, headY - 0.45 * u, 2.1 * u, 0.35 * u);
+  c.beginPath(); c.arc(0, headY - 1.35 * u, 0.35 * u, 0, Math.PI * 2); c.fill();
+
+  c.restore();
+}
+
+function impactPuff(x, y) {
+  for (let i = 0; i < 6; i++) {
+    puffs.push({ x, y, vx: rand(-35, 35), vy: rand(-55, -15), life: 1 });
+  }
+}
+
+// kids sweep the snow around them so the ground never buries the scene
+function clearSnowZone(dt) {
+  const { x1, x2 } = kidsX();
+  const u = kidU();
+  const L = Math.max(1, (x1 - 4 * u) | 0);
+  const R = Math.min(W - 2, (x2 + 4 * u) | 0);
+  const factor = 1 - 0.2 * dt;
+  for (let x = L; x <= R; x++) {
+    const oldD = drifts[x];
+    if (oldD <= 0.2) continue;
+    const newD = oldD * factor;
+    pileCtx.clearRect(x - 4, H - oldD - 8, 8, oldD - newD + 8);
+    drifts[x] = newD;
+  }
+}
+
+function clearPulse(x) {
+  const u = kidU();
+  const L = Math.max(1, (x - 3 * u) | 0);
+  const R = Math.min(W - 2, (x + 3 * u) | 0);
+  for (let i = L; i <= R; i++) {
+    const oldD = drifts[i];
+    if (oldD <= 0.5) continue;
+    const newD = oldD * 0.85;
+    pileCtx.clearRect(i - 4, H - oldD - 8, 8, oldD - newD + 8);
+    drifts[i] = newD;
+  }
+}
+
+function drawFight(c, t, dt) {
+  const { x1, x2 } = kidsX();
+  const u = kidU();
+
+  fight.t += dt / FIGHT_PERIOD;
+  if (fight.t >= 1) {
+    const catcherX = fight.dir === 1 ? x2 : x1;
+    const hp = handPos(catcherX, fight.dir === 1 ? -1 : 1, "catch");
+    impactPuff(hp.x, hp.y);
+    clearPulse(catcherX);
+    fight.t = 0;
+    fight.dir = -fight.dir;
+  }
+  clearSnowZone(dt);
+
+  drawKid(c, x1, 1, "#2563eb", "#fbbf24", fight.dir === 1 ? "throw" : "catch");
+  drawKid(c, x2, -1, "#dc2626", "#4ade80", fight.dir === -1 ? "throw" : "catch");
+
+  // snowball arcing between the kids
+  const throwerDir = fight.dir;
+  const throwerX = fight.dir === 1 ? x1 : x2;
+  const catcherX = fight.dir === 1 ? x2 : x1;
+  const from = handPos(throwerX, throwerDir, "throw");
+  const to = handPos(catcherX, -throwerDir, "catch");
+  const bx = from.x + (to.x - from.x) * fight.t;
+  const by = from.y + (to.y - from.y) * fight.t - Math.sin(Math.PI * fight.t) * H * 0.045;
+  c.fillStyle = "#ffffff";
+  c.beginPath(); c.arc(bx, by, u * 0.45, 0, Math.PI * 2); c.fill();
+  c.fillStyle = "rgba(200,215,235,0.6)";
+  c.beginPath(); c.arc(bx + u * 0.12, by + u * 0.12, u * 0.28, 0, Math.PI * 2); c.fill();
+
+  // impact puffs
+  for (let i = puffs.length - 1; i >= 0; i--) {
+    const p = puffs[i];
+    p.vy += 130 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.life -= dt * 1.5;
+    if (p.life <= 0) { puffs.splice(i, 1); continue; }
+    c.globalAlpha = p.life * 0.8;
+    c.fillStyle = "#ffffff";
+    c.beginPath();
+    c.arc(p.x, p.y, 1.5 + p.life * 2, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.globalAlpha = 1;
 }
 
 // --- santa on the fly ---
@@ -528,13 +795,13 @@ function maskHit(x, y) {
 // stamp a soft snow blob onto the pile layer
 function stamp(x, y, size) {
   const s = size * FLAKE_SCALE;
-  pileCtx.globalAlpha = 0.7;
-  pileCtx.drawImage(dotWhite, x - s / 2, y - s / 2, s, s);
-  // tight scatter to soften seams without leaving floating patches
+  const yy = y + size * 0.35; // push the solid core onto the surface
+  pileCtx.globalAlpha = 0.9;
+  pileCtx.drawImage(pileSprite, x - s / 2, yy - s / 2, s, s);
   const o = size * 0.9;
-  pileCtx.globalAlpha = 0.35;
-  pileCtx.drawImage(dotWhite, x - o - s * 0.25, y - s * 0.25, s * 0.5, s * 0.5);
-  pileCtx.drawImage(dotWhite, x + o - s * 0.25, y - s * 0.25, s * 0.5, s * 0.5);
+  pileCtx.globalAlpha = 0.4;
+  pileCtx.drawImage(pileSprite, x - o - s * 0.25, yy - s * 0.25, s * 0.5, s * 0.5);
+  pileCtx.drawImage(pileSprite, x + o - s * 0.25, yy - s * 0.25, s * 0.5, s * 0.5);
   pileCtx.globalAlpha = 1;
 }
 
@@ -593,6 +860,7 @@ function loop(now) {
 
   ctx.drawImage(pile, 0, 0);
   ctx.drawImage(treeCanvas, 0, 0);
+  drawFight(ctx, t, dt);
   updateSanta(t, dt);
   drawSanta(ctx, t);
 
