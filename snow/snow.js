@@ -408,7 +408,7 @@ function drawSnowFigure(c, x, baseY, R, decorate) {
   c.beginPath(); c.arc(x + R * 0.18, baseY - R * 3.95, R * 0.06, 0, Math.PI * 2); c.fill();
   for (let i = -2; i <= 2; i++) {
     c.beginPath();
-    c.arc(x + i * R * 0.09, baseY - R * 3.7 + Math.abs(i) * R * 0.035, R * 0.035, 0, Math.PI * 2);
+    c.arc(x + i * R * 0.1, baseY - R * 3.72 - Math.abs(i) * R * 0.045, R * 0.04, 0, Math.PI * 2);
     c.fill();
   }
   c.beginPath(); c.arc(x, baseY - R * 2.3, R * 0.07, 0, Math.PI * 2); c.fill();
@@ -455,7 +455,7 @@ function drawSnowman(c, x) {
 function drawBuildSnowman(c) {
   if (build.mode !== "build" || build.stage <= 0) return;
   const scale = build.stage / build.patches;
-  const R = H * 0.038 * (0.35 + 0.65 * Math.pow(scale, 0.7)); // belly arrives early
+  const R = H * 0.038 * (0.1 + 0.9 * scale); // a small section per trip, no instant snowman
   const col = Math.max(0, Math.min(W - 1, build.x | 0));
   const baseY = H - Math.min(drifts[col] || 0, R * 0.5); // grounded, never perched
   drawSnowFigure(c, build.x, baseY, R, scale >= 0.98);
@@ -611,7 +611,7 @@ function startBuild() {
   build.mode = "build";
   build.x = pickClearSpot();
   build.stage = 0;
-  build.patches = randInt(4, 6);
+  build.patches = randInt(7, 10);
   ball.state = "held";
   ball.owner = 2;
   cast.forEach((ch) => {
@@ -827,7 +827,7 @@ function clearPulse(x, r, power) {
     const oldD = drifts[i];
     if (oldD <= 0.5) continue;
     const newD = oldD * p;
-    pileCtx.clearRect(i - 4, H - oldD - 8, 8, oldD - newD + 8);
+    pileCtx.clearRect(i - 4, H - oldD - 12, 8, oldD - newD + 13);
     drifts[i] = newD;
   }
 }
@@ -903,11 +903,12 @@ function updateChar(ch, i, dt) {
     for (let i = c0; i <= c1; i++) {
       const oldD = drifts[i];
       if (oldD <= 0.5) continue;
-      const newD = Math.max(0, oldD - dt * 9);
+      const newD = Math.max(0, oldD - dt * 7);
       if (newD < oldD) {
-        pileCtx.clearRect(i - 1, H - oldD - 2, 3, oldD - newD + 3);
+        // wipe the whole blob column down to the packed surface, then repack soft
+        pileCtx.clearRect(i - 1, H - oldD - 11, 3, oldD - newD + 12);
         drifts[i] = newD;
-        stamp(i, H - newD - 1, rand(0.8, 1.6)); // repack the surface so no void shows
+        stamp(i, H - newD - 1, rand(1.4, 2.4));
       }
     }
   }
