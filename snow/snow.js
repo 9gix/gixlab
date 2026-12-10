@@ -184,7 +184,7 @@ function rebuildScene() {
   bgCtx = bg.getContext("2d");
   drawSky(bgCtx);
 
-  mask = document.createElement("canvas");
+  const mask = document.createElement("canvas");
   mask.width = W; mask.height = H;
   const maskCtx = mask.getContext("2d");
   maskCtx.font = getURLParameter("font") || getFont();
