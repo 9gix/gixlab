@@ -6,7 +6,8 @@ by Eugene
 Layers: far/mid/near flakes with depth-based size, speed and opacity.
 Features: twinkling stars, moon glow, wind gusts, mouse repulsion,
 snow piling on the message text and on the ground (heightfield drifts
-with slope sliding), a christmas tree, and santa flying across the sky.
+with slope sliding), a decorated christmas tree with presents, and
+santa flying across the sky.
 
 URL params: message, line-height, font, from
 */
@@ -24,6 +25,7 @@ let bg, bgCtx;      // sky gradient + moon + message text
 let maskData;       // text pixels (alpha), used for landing collision
 let pile;           // accumulated snow (landed flakes stamped here)
 let pileCtx;
+let treeCanvas;     // pre-rendered christmas tree + presents
 let drifts;         // ground snow heightfield, drifts[x] = px from bottom
 let textTop;        // top y of snow accumulated on the message text per column
 let stars = [];
@@ -82,10 +84,11 @@ const crystalSprite = makeCrystal();
 
 // depth layers: [count, size range, fall speed px/s, base alpha]
 const LAYERS = [
-  { count: 260, size: [0.8, 1.8], speed: [18, 32], alpha: 0.35 },
-  { count: 200, size: [2.0, 3.5], speed: [38, 62], alpha: 0.6 },
-  { count: 110, size: [3.5, 6.5], speed: [72, 115], alpha: 0.9 },
+  { count: 260, size: [0.6, 1.3], speed: [18, 32], alpha: 0.35 },
+  { count: 200, size: [1.3, 2.4], speed: [38, 62], alpha: 0.6 },
+  { count: 110, size: [2.4, 4.4], speed: [72, 115], alpha: 0.9 },
 ];
+const FLAKE_SCALE = 3.4;
 
 function makeFlake(layer, y) {
   const L = LAYERS[layer];
@@ -156,7 +159,7 @@ function fillTextMultiLine(context, text, x, y, maxWidth, lineHeight) {
 function getFont() {
   const ratio = 70 / 1000;
   const size = (0.5 * canvas.height + 0.5 * canvas.width) * ratio;
-  return (size | 0) + "px Papyrus, 'Brush Script MT', 'Courier New'";
+  return "700 " + (size | 0) + "px 'Mountains of Christmas', Papyrus, 'Brush Script MT', cursive";
 }
 
 function getLineHeight() {
@@ -165,7 +168,7 @@ function getLineHeight() {
 }
 
 function drawMessage(c) {
-  const message = getURLParameter("message") || "Looking for the meaning of Life under the snow?";
+  const message = getURLParameter("message") || "Wishing you joy, warmth, and a Merry Christmas!";
   const lineHeight = parseInt(getURLParameter("line-height"), 10) || getLineHeight();
   c.font = getURLParameter("font") || getFont();
   c.fillStyle = "rgba(232,238,255,0.92)";
@@ -204,14 +207,14 @@ function drawSky(c) {
   drawMessage(c);
 
   // signature
-  const from = getURLParameter("from") || "Eugene";
-  c.font = "16px 'Courier New', monospace";
-  c.fillStyle = "rgba(255,182,193,0.55)";
+  const from = getURLParameter("from") || "Alethea / Eugene";
+  c.font = "18px 'Mountains of Christmas', 'Courier New', monospace";
+  c.fillStyle = "rgba(255,182,193,0.6)";
   c.textAlign = "right";
   c.fillText("~ " + from, W - 24, H - 20);
 }
 
-// --- christmas tree ---
+// --- christmas tree + presents (pre-rendered) ---
 function drawStar(c, x, y, points, outer, inner) {
   c.beginPath();
   for (let i = 0; i < points * 2; i++) {
@@ -224,59 +227,124 @@ function drawStar(c, x, y, points, outer, inner) {
   c.fill();
 }
 
+// one foliage tier: apex on top, sides flaring out, concave (drooping) bottom
+function tierPath(c, cx, topY, bottomY, halfW, droop) {
+  c.beginPath();
+  c.moveTo(cx, topY);
+  c.quadraticCurveTo(cx + halfW * 0.5, topY + (bottomY - topY) * 0.55, cx + halfW, bottomY);
+  c.quadraticCurveTo(cx, bottomY - droop, cx - halfW, bottomY);
+  c.quadraticCurveTo(cx - halfW * 0.5, topY + (bottomY - topY) * 0.55, cx, topY);
+  c.closePath();
+}
+
+function pointOnQuad(p0, cp, p1, t) {
+  const u = 1 - t;
+  return {
+    x: u * u * p0.x + 2 * u * t * cp.x + t * t * p1.x,
+    y: u * u * p0.y + 2 * u * t * cp.y + t * t * p1.y,
+  };
+}
+
 function drawTree(c) {
-  const th = H * 0.26;
+  const th = H * 0.28;
   const cx = W * 0.5;
   const baseY = H;
-  const tw = th * 0.62;
+  const tw = th * 0.75;
+  const droop = th * 0.05;
 
   // trunk
   c.fillStyle = "#5b3a24";
-  c.fillRect(cx - tw * 0.06, baseY - th * 0.16, tw * 0.12, th * 0.16);
+  c.fillRect(cx - tw * 0.065, baseY - th * 0.12, tw * 0.13, th * 0.12);
 
-  // three foliage tiers, lighter toward the top, snow along each edge
-  const shades = ["#14532d", "#15803d", "#16a34a"];
+  // three overlapping tiers, darker at the bottom
+  const shades = ["#0f3d22", "#155f33", "#1a7a40"];
+  const tiers = [];
   for (let i = 0; i < 3; i++) {
-    const bottom = baseY - th * (0.14 + i * 0.24);
-    const top = bottom - th * 0.3;
-    const halfW = tw * 0.5 * (1 - i * 0.24);
+    const topY = baseY - th * (0.46 + i * 0.26);
+    const bottomY = baseY - th * (0.10 + i * 0.26);
+    const halfW = tw * (0.58 - i * 0.15);
+    tiers.push({ topY, bottomY, halfW });
     c.fillStyle = shades[i];
-    c.beginPath();
-    c.moveTo(cx, top);
-    c.lineTo(cx + halfW, bottom);
-    c.lineTo(cx - halfW, bottom);
-    c.closePath();
+    tierPath(c, cx, topY, bottomY, halfW, droop);
     c.fill();
-    c.strokeStyle = "rgba(235,242,255,0.85)";
-    c.lineWidth = 2.5;
-    c.beginPath();
-    c.moveTo(cx - halfW, bottom);
-    c.lineTo(cx + halfW, bottom);
-    c.stroke();
   }
 
-  // ornaments (deterministic placement)
-  const orn = ["#ef4444", "#fbbf24", "#60a5fa"];
-  for (let i = 0; i < 9; i++) {
-    const t = i / 9;
-    const oy = baseY - th * (0.28 + t * 0.55);
-    const spread = tw * 0.38 * (1 - t * 0.75);
-    const ox = cx + Math.sin(i * 12.9898) * spread;
-    c.fillStyle = orn[i % 3];
+  // garland lights along each tier's bottom curve
+  const lights = ["#ef4444", "#fbbf24", "#60a5fa", "#4ade80"];
+  tiers.forEach((tier, i) => {
+    const p0 = { x: cx - tier.halfW, y: tier.bottomY };
+    const p1 = { x: cx + tier.halfW, y: tier.bottomY };
+    const cp = { x: cx, y: tier.bottomY - droop };
+    c.strokeStyle = "rgba(212,175,55,0.45)";
+    c.lineWidth = 1;
     c.beginPath();
-    c.arc(ox, oy, 2.6, 0, Math.PI * 2);
-    c.fill();
+    c.moveTo(p0.x, p0.y);
+    c.quadraticCurveTo(cp.x, cp.y, p1.x, p1.y);
+    c.stroke();
+    for (let k = 1; k <= 7; k++) {
+      const p = pointOnQuad(p0, cp, p1, k / 8);
+      const col = lights[(k + i) % lights.length];
+      c.globalAlpha = 0.25;
+      c.fillStyle = col;
+      c.beginPath(); c.arc(p.x, p.y, 4, 0, Math.PI * 2); c.fill();
+      c.globalAlpha = 1;
+      c.beginPath(); c.arc(p.x, p.y, 1.8, 0, Math.PI * 2); c.fill();
+    }
+  });
+
+  // baubles
+  const baubleColors = ["#ef4444", "#fbbf24", "#60a5fa", "#e5e7eb"];
+  for (let k = 0; k < 12; k++) {
+    const tier = tiers[k % 3];
+    const tierH = tier.bottomY - tier.topY;
+    const by = tier.bottomY - tierH * (0.25 + Math.abs(Math.sin(k * 5.7)) * 0.45);
+    const bx = cx + Math.sin(k * 7.3) * tier.halfW * 0.55;
+    c.fillStyle = baubleColors[k % 4];
+    c.beginPath(); c.arc(bx, by, 2.8, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "rgba(255,255,255,0.7)";
+    c.beginPath(); c.arc(bx - 0.9, by - 0.9, 0.8, 0, Math.PI * 2); c.fill();
   }
 
   // star on top with glow
-  const sy = baseY - th * 0.98;
-  const glow = c.createRadialGradient(cx, sy, 0, cx, sy, 18);
+  const sy = baseY - th * 1.0;
+  const glow = c.createRadialGradient(cx, sy, 0, cx, sy, 22);
   glow.addColorStop(0, "rgba(255,220,120,0.9)");
   glow.addColorStop(1, "rgba(255,220,120,0)");
   c.fillStyle = glow;
-  c.fillRect(cx - 18, sy - 18, 36, 36);
+  c.fillRect(cx - 22, sy - 22, 44, 44);
   c.fillStyle = "#fde68a";
-  drawStar(c, cx, sy, 5, 7, 3.2);
+  drawStar(c, cx, sy, 5, 9, 4);
+}
+
+function drawGift(c, x, w, h, boxColor, ribbonColor) {
+  const y = H; // sits on the ground
+  c.fillStyle = boxColor;
+  c.fillRect(x - w / 2, y - h, w, h);
+  c.fillRect(x - w / 2 - 2, y - h, w + 4, h * 0.22); // lid
+  c.fillStyle = ribbonColor;
+  c.fillRect(x - w * 0.08, y - h, w * 0.16, h);       // vertical ribbon
+  c.fillRect(x - w / 2 - 2, y - h * 0.78, w + 4, h * 0.1); // ribbon on lid
+  c.beginPath();
+  c.ellipse(x - w * 0.14, y - h - 3, w * 0.14, 4, -0.4, 0, Math.PI * 2);
+  c.ellipse(x + w * 0.14, y - h - 3, w * 0.14, 4, 0.4, 0, Math.PI * 2);
+  c.fill(); // bow
+}
+
+function drawPresents(c) {
+  const th = H * 0.28;
+  const cx = W * 0.5;
+  const tw = th * 0.75;
+  drawGift(c, cx - tw * 0.78, th * 0.2, th * 0.16, "#b91c1c", "#fbbf24");
+  drawGift(c, cx + tw * 0.72, th * 0.24, th * 0.19, "#1d4ed8", "#cbd5e1");
+  drawGift(c, cx + tw * 0.34, th * 0.14, th * 0.11, "#7c3aed", "#ef4444");
+}
+
+function buildTreeCanvas() {
+  treeCanvas = document.createElement("canvas");
+  treeCanvas.width = W; treeCanvas.height = H;
+  const c = treeCanvas.getContext("2d");
+  drawTree(c);
+  drawPresents(c);
 }
 
 // --- santa on the fly ---
@@ -375,13 +443,15 @@ function rebuildScene() {
   const maskCtx = mask.getContext("2d");
   maskCtx.font = getURLParameter("font") || getFont();
   const lineHeight = parseInt(getURLParameter("line-height"), 10) || getLineHeight();
-  fillTextMultiLine(maskCtx, getURLParameter("message") || "Looking for the meaning of Life under the snow?",
+  fillTextMultiLine(maskCtx, getURLParameter("message") || "Wishing you joy, warmth, and a Merry Christmas!",
     W * 0.2, H * 0.2, W * 0.6, lineHeight);
   maskData = maskCtx.getImageData(0, 0, W, H).data;
 
   pile = document.createElement("canvas");
   pile.width = W; pile.height = H;
   pileCtx = pile.getContext("2d");
+
+  buildTreeCanvas();
 
   drifts = new Float32Array(W);
   textTop = new Float32Array(W);
@@ -398,7 +468,7 @@ function maskHit(x, y) {
 
 // stamp a soft snow blob onto the pile layer
 function stamp(x, y, size) {
-  const s = size * 4;
+  const s = size * FLAKE_SCALE;
   pileCtx.globalAlpha = 0.85;
   pileCtx.drawImage(dotWhite, x - s / 2, y - s / 2, s, s);
   pileCtx.globalAlpha = 1;
@@ -433,7 +503,7 @@ function loop(now) {
   ctx.globalAlpha = 1;
 
   ctx.drawImage(pile, 0, 0);
-  drawTree(ctx);
+  ctx.drawImage(treeCanvas, 0, 0);
   drawSanta(ctx, t);
 
   const wind = Math.sin(t * 0.00025) * 1.1 + Math.sin(t * 0.00011) * 0.5;
@@ -494,7 +564,7 @@ function loop(now) {
           f.x += 1;
         } else {
           stamp(f.x, H - drifts[col] - f.size, f.size);
-          const grow = f.size * 1.4;
+          const grow = f.size * FLAKE_SCALE;
           drifts[col] = Math.min(drifts[col] + grow, H * 0.16);
           if (col > 0) drifts[col - 1] = Math.min(drifts[col - 1] + grow * 0.5, H * 0.16);
           if (col < W - 1) drifts[col + 1] = Math.min(drifts[col + 1] + grow * 0.5, H * 0.16);
@@ -506,7 +576,7 @@ function loop(now) {
 
     const twinkle = 0.75 + 0.25 * Math.sin(t * 0.003 + f.phase * 7);
     ctx.globalAlpha = f.alpha * twinkle;
-    const s = f.size * 4;
+    const s = f.size * FLAKE_SCALE;
     ctx.drawImage(f.crystal ? crystalSprite : f.sprite, f.x - s / 2, f.y - s / 2, s, s);
   }
   ctx.globalAlpha = 1;
@@ -520,6 +590,14 @@ canvas.addEventListener("mousemove", (e) => { mouse.x = e.clientX; mouse.y = e.c
 canvas.addEventListener("mouseleave", () => { mouse.x = -9999; mouse.y = -9999; });
 
 document.addEventListener("DOMContentLoaded", () => {
-  rebuildScene();
-  requestAnimationFrame(loop);
+  const start = () => {
+    rebuildScene();
+    requestAnimationFrame(loop);
+  };
+  // wait for the christmas font so the first paint uses it
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load("700 70px 'Mountains of Christmas'").then(start, start);
+  } else {
+    start();
+  }
 });
