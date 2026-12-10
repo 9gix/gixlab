@@ -198,13 +198,7 @@ function drawMessage(c) {
   c.font = getURLParameter("font") || getFont();
   c.fillStyle = "rgba(232,238,255,0.92)";
   c.textAlign = "left";
-  const endY = fillTextMultiLine(c, message, W * 0.2, H * 0.2, W * 0.6, lineHeight);
-
-  // signature flows from the message: same family, warmer and brighter
-  const from = getURLParameter("from") || "Alethea / Eugene";
-  c.font = "700 " + Math.round(getMessageFontSize() * 0.55) + "px 'Mountains of Christmas', 'Courier New', monospace";
-  c.fillStyle = "rgba(255,205,214,0.9)";
-  c.fillText("~ " + from, W * 0.2, endY + lineHeight * 0.5);
+  fillTextMultiLine(c, message, W * 0.2, H * 0.2, W * 0.6, lineHeight);
 }
 
 function drawSky(c) {
@@ -214,6 +208,13 @@ function drawSky(c) {
   g.addColorStop(1, "#04060f");
   c.fillStyle = g;
   c.fillRect(0, 0, W, H);
+
+  // faint snow-dusted ground line so cleared patches don't read as a void
+  const gg = c.createLinearGradient(0, H - 16, 0, H);
+  gg.addColorStop(0, "rgba(206,218,242,0)");
+  gg.addColorStop(1, "rgba(206,218,242,0.18)");
+  c.fillStyle = gg;
+  c.fillRect(0, H - 16, W, 16);
 
   // moon with soft glow
   const mx = W * 0.82, my = H * 0.16, mr = Math.min(W, H) * 0.045;
@@ -500,18 +501,18 @@ const puffs = [];
 const finishedSnowmen = []; // permanent fixtures, x stored as a W fraction
 
 const cast = [
-  { name: "Eugene",   role: "adult",   scale: 1.35, coat: "#1e3a5f", hat: "#64748b", speed: 0.9,  accuracy: 0.9,  arc: 0.02 },
-  { name: "Alethea",  role: "adult",   scale: 1.25, coat: "#9d174d", hat: "#fbbf24", speed: 0.95, accuracy: 0.6,  arc: 0.06 },
-  { name: "Antonius", role: "boy",     scale: 0.95, coat: "#2563eb", hat: "#fbbf24", speed: 1.25, accuracy: 0.25, arc: 0.02 },
-  { name: "Emery",    role: "toddler", scale: 0.6,  coat: "#ec4899", hat: "#4ade80", speed: 0.55, accuracy: 0.15, arc: 0.015 },
+  { name: "Eugene",   role: "adult",   scale: 1.35, coat: "#1e3a5f", hat: "#64748b", speed: 0.9,  accuracy: 0.9,  arc: 0.02, initial: "" },
+  { name: "Alethea",  role: "adult",   scale: 1.25, coat: "#9d174d", hat: "#fbbf24", speed: 0.95, accuracy: 0.6,  arc: 0.06, initial: "" },
+  { name: "Antonius", role: "boy",     scale: 0.95, coat: "#2563eb", hat: "#fbbf24", speed: 1.25, accuracy: 0.25, arc: 0.02, initial: "A" },
+  { name: "Emery",    role: "toddler", scale: 0.6,  coat: "#ec4899", hat: "#4ade80", speed: 0.55, accuracy: 0.15, arc: 0.015, initial: "E" },
 ];
 cast.forEach((ch) => {
   ch.x = 0; ch.dir = 1; ch.state = "wander"; ch.timer = 0; ch.goalX = 0;
   ch.walk = 0; ch.throwIn = 0; ch.moving = false; ch.carrying = false;
-  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0;
+  ch.jumpT = 0; ch.shovelPhase = 0; ch.patT = 0; ch.aimAt = -1;
 });
 
-const ball = { state: "held", owner: 2, x: 0, y: 0, t: 0, T: 0.9, r: 0.45, arc: 0.02, thrower: 2, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
+const ball = { state: "held", owner: 2, x: 0, y: 0, t: 0, T: 0.9, r: 0.45, arc: 0.02, thrower: 2, aimAt: -1, volleys: 0, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
 const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, stage: 0, patches: 8 };
 
 function kidBounds() {
@@ -546,10 +547,13 @@ function resetFight() {
     ch.carrying = false;
     ch.jumpT = 0;
     ch.baseYS = H;
+    ch.aimAt = -1;
     ch.throwIn = rand(0.8, 2) + i * 0.7;
   });
   ball.state = "held";
   ball.owner = 2; // Antonius is eager
+  ball.aimAt = -1;
+  ball.volleys = 0;
   build.mode = "fight";
   build.modeTimer = rand(14, 26);
   build.throws = 0;
@@ -671,6 +675,15 @@ function drawChar(c, ch, pose) {
     c.beginPath(); c.ellipse(1.4 * u, hipY + 0.6 * u, 0.5 * u, 0.28 * u, 0.2, 0, Math.PI * 2); c.fill();
     c.fillStyle = ch.coat;
     c.beginPath(); c.ellipse(0, hipY - 1.0 * u, 1.15 * u, 1.35 * u, 0, 0, Math.PI * 2); c.fill();
+    if (ch.initial) {
+      c.save();
+      c.scale(ch.dir, 1); // un-mirror the letter
+      c.fillStyle = "rgba(255,255,255,0.9)";
+      c.font = "700 " + Math.round(1.3 * u) + "px 'Segoe UI', system-ui, sans-serif";
+      c.textAlign = "center";
+      c.fillText(ch.initial, 0, hipY - 0.55 * u);
+      c.restore();
+    }
     c.fillStyle = "#fde8d0";
     c.beginPath(); c.arc(0, hipY - 2.7 * u, 1.05 * u, 0, Math.PI * 2); c.fill();
     c.fillStyle = "#1f2937";
@@ -711,6 +724,15 @@ function drawChar(c, ch, pose) {
     c.beginPath();
     c.ellipse(0, (hipY + shoulderY) / 2, 1.05 * u, (hipY - shoulderY) / 2 + 0.3 * u, 0, 0, Math.PI * 2);
     c.fill();
+    if (ch.initial) {
+      c.save();
+      c.scale(ch.dir, 1); // un-mirror the letter
+      c.fillStyle = "rgba(255,255,255,0.9)";
+      c.font = "700 " + Math.round(1.3 * u) + "px 'Segoe UI', system-ui, sans-serif";
+      c.textAlign = "center";
+      c.fillText(ch.initial, 0, (hipY + shoulderY) / 2 + 0.45 * u);
+      c.restore();
+    }
 
     // arms + mittens by pose
     c.strokeStyle = ch.coat;
@@ -781,11 +803,13 @@ function drawChar(c, ch, pose) {
     c.fill();
   }
 
-  // name tag
-  c.font = "600 " + Math.max(9, Math.round(10 * ch.scale)) + "px 'Segoe UI', system-ui, sans-serif";
-  c.fillStyle = "rgba(255,255,255,0.4)";
-  c.textAlign = "center";
-  c.fillText(ch.name, ch.x, baseY - 7.8 * u - jump);
+  // name tag (adults only — the kids wear their initials on the shirt)
+  if (!ch.initial) {
+    c.font = "600 " + Math.max(9, Math.round(10 * ch.scale)) + "px 'Segoe UI', system-ui, sans-serif";
+    c.fillStyle = "rgba(255,255,255,0.4)";
+    c.textAlign = "center";
+    c.fillText(ch.name, ch.x, baseY - 7.8 * u - jump);
+  }
 }
 
 function impactPuff(x, y, n) {
@@ -808,17 +832,33 @@ function clearPulse(x, r, power) {
   }
 }
 
+// the word buried under snow? then everyone targets santa to get it cleared
+function santaChance() {
+  let pile = 0, n = 0;
+  for (let x = textBounds.x0; x <= textBounds.x1; x++) {
+    if (textTop[x] < H) { pile += letterTop[x] - textTop[x]; n++; }
+  }
+  if (!n) return 0.25;
+  const ratio = pile / n / (H * 0.025);
+  return 0.25 + 0.6 * Math.min(1, ratio);
+}
+
 function releaseBall(ch, i) {
   const u = kidU() * ch.scale;
-  const other = nearestOther(ch);
   const [lo, hi] = kidBounds();
   let targetX;
   let toSanta = false;
-  // sometimes aim straight at santa, leading the flight
-  if (Math.random() < 0.25 && santa.x > -40 && santa.x < W + 40) {
+  let aimChar = -1;
+  if (ch.aimAt >= 0 && ch.aimAt !== i) {
+    // throw it back at the person who got me — tight and mean
+    aimChar = ch.aimAt;
+    targetX = cast[aimChar].x + rand(-0.8, 0.8) * u;
+  } else if (Math.random() < santaChance() && santa.x > -40 && santa.x < W + 40) {
     targetX = santa.x + santa.dir * 60;
     toSanta = true;
   } else {
+    const other = nearestOther(ch);
+    aimChar = cast.indexOf(other);
     // adults throw tight, kids throw wide
     const spread = (1.15 - ch.accuracy) * 4.5;
     let offset = rand(-spread, spread) * u;
@@ -831,6 +871,7 @@ function releaseBall(ch, i) {
     ? { x: targetX, y: santa.y }
     : { x: targetX, y: H - drifts[col] - u * 0.4 };
   ball.hitSanta = toSanta;
+  ball.aimAt = toSanta ? -1 : aimChar;
   ball.t = 0;
   ball.r = ch.role === "toddler" ? 0.3 : 0.45;
   ball.arc = ch.arc;
@@ -842,10 +883,7 @@ function releaseBall(ch, i) {
   ch.timer = rand(0.8, 1.8);
   ch.goalX = ch.x;
   ch.throwIn = rand(1.5, 3);
-  // hit reaction: the target hops
-  if (!toSanta && Math.abs(targetX - other.x) < 1.2 * u) {
-    other.jumpT = other.role === "toddler" ? 0.35 : 0.5;
-  }
+  ch.aimAt = -1;
 }
 
 function updateChar(ch, i, dt) {
@@ -856,6 +894,23 @@ function updateChar(ch, i, dt) {
   // glide over the drifts instead of bouncing on every column step
   const surfTarget = H - windowDrift(ch.x);
   ch.baseYS += (surfTarget - ch.baseYS) * Math.min(1, dt * 8);
+
+  // stepping compacts the snow slightly (also flattens the jagged steps)
+  if (ch.moving) {
+    const fw = Math.max(1, u * 0.8);
+    const c0 = Math.max(1, (ch.x - fw) | 0);
+    const c1 = Math.min(W - 2, (ch.x + fw) | 0);
+    for (let i = c0; i <= c1; i++) {
+      const oldD = drifts[i];
+      if (oldD <= 0.5) continue;
+      const newD = Math.max(0, oldD - dt * 9);
+      if (newD < oldD) {
+        pileCtx.clearRect(i - 1, H - oldD - 2, 3, oldD - newD + 3);
+        drifts[i] = newD;
+        stamp(i, H - newD - 1, rand(0.8, 1.6)); // repack the surface so no void shows
+      }
+    }
+  }
 
   const isHolder = i === ball.owner && ball.state === "held" && build.mode === "fight";
 
@@ -879,7 +934,7 @@ function updateChar(ch, i, dt) {
         ch.timer = rand(3, 6);
         ch.goalX = ch.x;
         ch.patT = 0.4;
-      } else if (ch.role === "adult" && Math.random() < (build.mode === "build" ? 0.6 : 0.35)) {
+      } else if (ch.role === "adult" && Math.random() < (build.mode === "build" ? 0.9 : 0.7)) {
         ch.state = "toShovel";
         ch.goalX = pickShovelSpot();
       } else {
@@ -908,6 +963,7 @@ function updateChar(ch, i, dt) {
         // ball in hand → throw it immediately
         ball.state = "held";
         ball.owner = i;
+        if (ch.aimAt < 0) ball.volleys = 0;
         ch.state = "windup";
         ch.timer = 0.2;
         clearPulse(ch.x, u * 2, 0.85);
@@ -937,7 +993,7 @@ function updateChar(ch, i, dt) {
       const col = Math.max(0, Math.min(W - 1, build.x | 0));
       impactPuff(build.x, H - drifts[col] - H * 0.03, 4);
       if (build.stage >= build.patches) {
-        finishedSnowmen.push({ f: build.x / W, tilt: 0, state: "stand", dir: 1, wob: 0, prevL: -1, prevR: -1 }); // permanent fixture from here on
+        finishedSnowmen.push({ f: build.x / W, tilt: 0, state: "stand", dir: 1, wob: 0, prevL: -1, prevR: -1, grace: 2.5 }); // permanent fixture from here on
         cast.forEach((kk, ii) => {
           if (kk.role === "adult") return;
           kk.state = "admire";
@@ -999,8 +1055,11 @@ function updateChar(ch, i, dt) {
           kk.state = "wander";
           kk.timer = rand(0.5, 1.5);
           kk.goalX = kk.x;
+          kk.aimAt = -1;
           kk.throwIn = rand(0.5, 1.5) + ii * 0.5;
         });
+        ball.aimAt = -1;
+        ball.volleys = 0;
       }
     }
   }
@@ -1033,6 +1092,24 @@ function updateFight(dt) {
         ball.state = "landed";
         impactPuff(ball.x, ball.y, 6);
         clearPulse(ball.x);
+        // volley: the hit person throws it back, at least 3 times or until a miss
+        const tIdx = ball.aimAt;
+        if (tIdx >= 0) {
+          const tgt = cast[tIdx];
+          if (Math.abs(ball.x - tgt.x) < kidU() * 1.6) {
+            ball.volleys++;
+            tgt.jumpT = tgt.role === "toddler" ? 0.35 : 0.5;
+            if (ball.volleys <= 3) {
+              tgt.aimAt = ball.thrower;
+              if (tgt.state === "wander") tgt.state = "chase";
+            } else {
+              tgt.aimAt = -1;
+            }
+          } else {
+            ball.volleys = 0;
+            tgt.aimAt = -1;
+          }
+        }
       }
     }
   } else if (ball.state === "falling") {
@@ -1047,7 +1124,19 @@ function updateFight(dt) {
   }
 
   if (ball.state === "landed") {
-    // nearest free character fetches it; Antonius is eager
+    // the designated thrower-back fetches it first
+    let fetcher = -1;
+    cast.forEach((ch, i) => {
+      if (ch.aimAt < 0) return;
+      if (ch.state === "collect" || ch.state === "sit" || ch.state === "shovel" ||
+          ch.state === "addPatch" || ch.state === "carry" || ch.state === "admire") return;
+      fetcher = i;
+    });
+    if (fetcher >= 0) {
+      cast[fetcher].state = "chase";
+      return;
+    }
+    // otherwise nearest free character fetches it; Antonius is eager
     let chaser = -1, bd = Infinity;
     cast.forEach((ch, i) => {
       if (ch.state === "collect" || ch.state === "sit" || ch.state === "shovel" ||
@@ -1092,6 +1181,7 @@ function updateSnowmen(dt) {
       return;
     }
     if (s.wob > 0) s.wob -= dt * 1.4;
+    if (s.grace > 0) { s.grace -= dt; return; } // freshly built: let it settle
 
     const x = s.f * W;
     const col = Math.max(0, Math.min(W - 1, x | 0));
@@ -1130,7 +1220,7 @@ function updateSnowmen(dt) {
     }
     // a passing kid bumps it over
     for (const ch of cast) {
-      if (ch.moving && Math.abs(ch.x - x) < R * 0.9) {
+      if (ch.moving && ch.state !== "admire" && Math.abs(ch.x - x) < R * 0.9) {
         s.state = "topple";
         s.dir = ch.x >= x ? -1 : 1;
         break;
@@ -1444,6 +1534,16 @@ function capAt(col) {
   return H * 0.16 + (capNoise ? capNoise[col] : 0);
 }
 
+// solid snow base so no dark void shows under the piles
+function baseBand(col) {
+  const d = drifts[col];
+  if (d > 0.5) {
+    const h = Math.min(d, 5);
+    pileCtx.fillStyle = "rgba(240,246,255,0.92)";
+    pileCtx.fillRect(col, H - h, 1, h);
+  }
+}
+
 // stamp a soft snow blob onto the pile layer
 function stamp(x, y, size) {
   const s = size * FLAKE_SCALE;
@@ -1468,6 +1568,7 @@ function settleDrifts() {
       const d = Math.min(drifts[x] + (avg - drifts[x]) * 0.12, capAt(x));
       stamp(x, H - d - 1, rand(1, 2.2));
       drifts[x] = d;
+      baseBand(x);
     }
   }
 }
@@ -1576,8 +1677,9 @@ function loop(now) {
           stamp(f.x, H - drifts[col] - f.size, f.size);
           const grow = f.size * FLAKE_SCALE;
           drifts[col] = Math.min(drifts[col] + grow, capAt(col));
-          if (col > 0) drifts[col - 1] = Math.min(drifts[col - 1] + grow * 0.5, capAt(col - 1));
-          if (col < W - 1) drifts[col + 1] = Math.min(drifts[col + 1] + grow * 0.5, capAt(col + 1));
+          baseBand(col);
+          if (col > 0) { drifts[col - 1] = Math.min(drifts[col - 1] + grow * 0.5, capAt(col - 1)); baseBand(col - 1); }
+          if (col < W - 1) { drifts[col + 1] = Math.min(drifts[col + 1] + grow * 0.5, capAt(col + 1)); baseBand(col + 1); }
           flakes[i] = makeFlake(f.layer, -rand(5, 60));
           continue;
         }
