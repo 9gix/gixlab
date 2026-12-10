@@ -598,6 +598,7 @@ const puffs = [];
 const finishedSnowmen = []; // permanent fixtures, x stored as a W fraction
 const sledge = { f: 0.12 }; // permanent sledge, parked at f * W
 const playBalls = []; // snowballs Dad lobs for fun
+const userBalls = []; // snowballs the viewer hurls from the bottom of the screen
 
 const cast = [
   { name: "Eugene",   role: "adult",   scale: 1.35, coat: "#1e3a5f", hat: "#64748b", speed: 0.9,  accuracy: 0.9,  arc: 0.02, initial: "", barrow: true },
@@ -1789,6 +1790,19 @@ function drawGroundPresents(c) {
   });
 }
 
+function throwBackBall(x, y, tx, ty) {
+  const dist = Math.hypot(tx - x, ty - y);
+  const T = Math.max(0.5, Math.min(1.0, dist / 600));
+  userBalls.push({
+    x, y,
+    vx: (tx - x) / T,
+    vy: (ty - y - 0.5 * 430 * T * T) / T,
+    r: Math.max(4, kidU() * 0.7),
+    throwBack: true,
+    fromX: tx,
+  });
+}
+
 function drawFight(c, t, dt) {
   updateFight(dt);
   updateSnowmen(dt);
@@ -1842,6 +1856,53 @@ function drawFight(c, t, dt) {
       stamp(b.x, H - drifts[col] - b.r, rand(1.5, 2.5));
       impactPuff(b.x, H - drifts[col], 3);
       playBalls.splice(i, 1);
+    } else {
+      c.fillStyle = "#ffffff";
+      c.beginPath();
+      c.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
+  // viewer's snowballs
+  for (let i = userBalls.length - 1; i >= 0; i--) {
+    const b = userBalls[i];
+    b.vy += 430 * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    if (b.x < -40 || b.x > W + 40) { userBalls.splice(i, 1); continue; }
+    if (!b.throwBack) {
+      // hit a person → they may throw it back
+      let hit = false;
+      for (const ch of cast) {
+        const u = kidU() * ch.scale;
+        if (Math.abs(b.x - ch.x) < u * 1.3 && b.y > ch.baseYS - 5.5 * u && b.y < ch.baseYS + u * 1.5) {
+          if (Math.random() < 0.7) {
+            const hp = handPos(ch, "throw");
+            throwBackBall(hp.x, hp.y, b.fromX, H + 6);
+            ch.jumpT = 0.5;
+          }
+          impactPuff(b.x, b.y, 3);
+          hit = true;
+          break;
+        }
+      }
+      if (hit) { userBalls.splice(i, 1); continue; }
+      // hit santa → he tosses it back too
+      if (Math.abs(b.x - santa.x) < 44 && Math.abs(b.y - santa.y) < 32) {
+        if (Math.random() < 0.7) throwBackBall(santa.x, santa.y + 8, b.fromX, H + 6);
+        impactPuff(b.x, b.y, 3);
+        userBalls.splice(i, 1);
+        continue;
+      }
+    }
+    const col = Math.max(0, Math.min(W - 1, b.x | 0));
+    if (b.y >= H - drifts[col] - b.r * 0.5) {
+      stamp(b.x, H - drifts[col] - b.r, rand(1.5, 2.5));
+      impactPuff(b.x, H - drifts[col], 3);
+      userBalls.splice(i, 1);
+    } else if (b.y > H + 50) {
+      userBalls.splice(i, 1);
     } else {
       c.fillStyle = "#ffffff";
       c.beginPath();
@@ -2395,6 +2456,20 @@ canvas.addEventListener("pointerdown", (e) => {
     best.carrying = false;
     best.aimAt = -1;
     canvas.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  } else {
+    // viewer hurls a snowball from the bottom of the screen toward the tap
+    const x0 = W / 2, y0 = H + 6;
+    const dist = Math.hypot(mx - x0, my - y0);
+    const T = Math.max(0.45, Math.min(0.95, dist / 650));
+    userBalls.push({
+      x: x0, y: y0,
+      vx: (mx - x0) / T,
+      vy: (my - y0 - 0.5 * 430 * T * T) / T,
+      r: Math.max(4, kidU() * 0.7),
+      throwBack: false,
+      fromX: x0,
+    });
     e.preventDefault();
   }
 });
