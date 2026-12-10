@@ -599,6 +599,7 @@ const finishedSnowmen = []; // permanent fixtures, x stored as a W fraction
 const sledge = { f: 0.12 }; // permanent sledge, parked at f * W
 const playBalls = []; // snowballs Dad lobs for fun
 const userBalls = []; // snowballs the viewer hurls from the bottom of the screen
+const splats = []; // snow splats when a throw-back hits the screen
 
 const cast = [
   { name: "Eugene",   role: "adult",   scale: 1.35, coat: "#1e3a5f", hat: "#64748b", speed: 0.9,  accuracy: 0.9,  arc: 0.02, initial: "", barrow: true },
@@ -830,9 +831,10 @@ function drawSledge(c, x, baseY, dir, u, load) {
   c.fill();
   // snow load
   if (load > 0) {
+    const ls = 0.7 + Math.min(1.5, load / 1000) * 0.6; // haul more → a bigger mound
     c.fillStyle = "#f4f7fc";
     c.beginPath();
-    c.ellipse(x, baseY - 1.0 * u, 0.95 * u, 0.5 * u, 0, 0, Math.PI * 2);
+    c.ellipse(x, baseY - 0.95 * u, 1.0 * u * ls, 0.55 * u * ls, 0, 0, Math.PI * 2);
     c.fill();
   }
 }
@@ -997,7 +999,7 @@ function drawChar(c, ch, pose) {
   // sledge Eugene is pulling — it trails behind him
   if (pose === "barrow") {
     const sx = ch.x - ch.dir * 2.4 * u;
-    drawSledge(c, sx, baseY, ch.dir, u, ch.load);
+    drawSledge(c, sx, baseY, ch.dir, u * 1.5, ch.load);
     // rope from the hands back to the sledge
     c.strokeStyle = "#6b4a2f";
     c.lineWidth = Math.max(1, u * 0.1);
@@ -1160,10 +1162,9 @@ function updateChar(ch, i, dt) {
 
   // finished the task? now throw the viewer's snowball back
   if (ch.pendingThrowBack && (ch.state === "wander" || ch.state === "play" || ch.state === "admire" || ch.state === "sit")) {
-    const tb = ch.pendingThrowBack;
     ch.pendingThrowBack = null;
     const hp = handPos(ch, "throw");
-    throwBackBall(hp.x, hp.y, tb.x, H + 6);
+    throwBackBall(hp.x, hp.y);
     ch.jumpT = 0.5;
   }
 
@@ -1331,7 +1332,7 @@ function updateChar(ch, i, dt) {
     moveKid(ch, 1, dt);
     if (!ch.moving) {
       // big scoop — the sledge takes a lot
-      ch.load = clearPulse(ch.x + ch.dir * 1.5 * u, u * 3, 0.45);
+      ch.load = clearPulse(ch.x + ch.dir * 1.8 * u, u * 4.5, 0.5);
       if (ch.load < 150) {
         ch.load = 0;
         ch.state = "wander";
@@ -1800,16 +1801,20 @@ function drawGroundPresents(c) {
   });
 }
 
-function throwBackBall(x, y, tx, ty) {
-  const dist = Math.hypot(tx - x, ty - y);
-  const T = Math.max(0.5, Math.min(1.0, dist / 600));
+function throwBackBall(x, y) {
+  // flies back out toward the viewer — grows the whole way, then splats the screen
+  const tx = W / 2, ty = H - 26;
+  const T = rand(0.5, 0.75);
   userBalls.push({
     x, y,
     vx: (tx - x) / T,
-    vy: (ty - y - 0.5 * 430 * T * T) / T,
-    r: Math.max(4, kidU() * 0.7),
+    vy: (ty - y) / T,
+    r0: Math.max(3, kidU() * 0.5),
+    r: Math.max(3, kidU() * 0.5),
+    grow: H * 0.06,
     throwBack: true,
-    fromX: tx,
+    age: 0,
+    T,
   });
 }
 
@@ -1824,7 +1829,7 @@ function drawFight(c, t, dt) {
   if (!haulingSledge() && !cast.some((ch) => ch.state === "toSledge" || ch.state === "toPeak" || ch.state === "slide")) {
     const sx = sledge.f * W;
     const col = Math.max(0, Math.min(W - 1, sx | 0));
-    drawSledge(c, sx, H - drifts[col], 1, kidU(), 0);
+    drawSledge(c, sx, H - drifts[col], 1, kidU() * 1.5, 0);
   }
 
   cast.forEach((ch) => {
@@ -1834,14 +1839,14 @@ function drawFight(c, t, dt) {
     else if (ch.state === "shovel") pose = "shovel";
     else if (ch.state === "toBarrowSpot" || ch.state === "loadBarrow" || ch.state === "pushBarrow" || ch.state === "dumpBarrow") pose = "barrow";
     else if (ch.state === "slide") {
-      drawSledge(c, ch.x, ch.baseYS, ch.slideDir || 1, kidU() * ch.scale, 0);
+      drawSledge(c, ch.x, ch.baseYS, ch.slideDir || 1, kidU() * ch.scale * 1.3, 0);
       pose = "sit";
     }
     else if (ch.state === "sit") pose = "sit";
     drawChar(c, ch, pose);
     if (ch.state === "toSledge" || ch.state === "toPeak") {
       // dragging the sledge along behind
-      drawSledge(c, ch.x - ch.dir * 1.7 * kidU() * ch.scale, ch.baseYS, ch.dir, kidU() * ch.scale * 0.75, 0);
+      drawSledge(c, ch.x - ch.dir * 1.7 * kidU() * ch.scale, ch.baseYS, ch.dir, kidU() * ch.scale, 0);
     }
     if (ch.carrying) {
       const u = kidU() * ch.scale;
@@ -1878,11 +1883,25 @@ function drawFight(c, t, dt) {
   for (let i = userBalls.length - 1; i >= 0; i--) {
     const b = userBalls[i];
     b.age = (b.age || 0) + dt;
+    if (b.throwBack) {
+      // flying back out toward the screen — grows the whole way, then splats
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.r = b.r0 + b.grow * b.age;
+      if (b.age >= b.T) {
+        splats.push({ x: b.x, y: b.y, r: b.r, life: 1 });
+        userBalls.splice(i, 1);
+      } else {
+        c.fillStyle = "#ffffff";
+        c.beginPath(); c.arc(b.x, b.y, b.r, 0, Math.PI * 2); c.fill();
+      }
+      continue;
+    }
     b.vy += 430 * dt;
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     if (b.x < -40 || b.x > W + 40) { userBalls.splice(i, 1); continue; }
-    if (!b.throwBack && b.age > 0.12) {
+    if (b.age > 0.12) {
       // hit a person → they may throw it back once their task is done
       let hit = false;
       for (const ch of cast) {
@@ -1893,10 +1912,10 @@ function drawFight(c, t, dt) {
               ch.state === "pushBarrow" || ch.state === "dumpBarrow" || ch.state === "toPile" ||
               ch.state === "carry" || ch.state === "addPatch" || ch.state === "toShovel" || ch.state === "shovel";
             if (working) {
-              ch.pendingThrowBack = { x: b.fromX }; // finish the haul first, then throw back
+              ch.pendingThrowBack = true; // finish the haul first, then throw back
             } else {
               const hp = handPos(ch, "throw");
-              throwBackBall(hp.x, hp.y, b.fromX, H + 6);
+              throwBackBall(hp.x, hp.y);
               ch.jumpT = 0.5;
             }
           }
@@ -1908,7 +1927,7 @@ function drawFight(c, t, dt) {
       if (hit) { userBalls.splice(i, 1); continue; }
       // hit santa → he tosses it back too
       if (Math.abs(b.x - santa.x) < 44 && Math.abs(b.y - santa.y) < 32) {
-        if (Math.random() < 0.7) throwBackBall(santa.x, santa.y + 8, b.fromX, H + 6);
+        if (Math.random() < 0.7) throwBackBall(santa.x, santa.y + 8);
         impactPuff(b.x, b.y, 3);
         userBalls.splice(i, 1);
         continue;
@@ -1927,6 +1946,23 @@ function drawFight(c, t, dt) {
       c.arc(b.x, b.y, b.r, 0, Math.PI * 2);
       c.fill();
     }
+  }
+
+  // snow splats on the screen
+  for (let i = splats.length - 1; i >= 0; i--) {
+    const s = splats[i];
+    s.life -= dt * 2.4;
+    s.r += dt * 26;
+    if (s.life <= 0) { splats.splice(i, 1); continue; }
+    c.globalAlpha = Math.max(0, s.life) * 0.9;
+    c.fillStyle = "#ffffff";
+    c.beginPath(); c.arc(s.x, s.y, s.r, 0, Math.PI * 2); c.fill();
+    c.beginPath();
+    c.arc(s.x - s.r * 0.5, s.y + s.r * 0.5, s.r * 0.26, 0, Math.PI * 2);
+    c.arc(s.x + s.r * 0.55, s.y + s.r * 0.42, s.r * 0.2, 0, Math.PI * 2);
+    c.arc(s.x + s.r * 0.08, s.y + s.r * 0.72, s.r * 0.18, 0, Math.PI * 2);
+    c.fill();
+    c.globalAlpha = 1;
   }
 
   // impact puffs
