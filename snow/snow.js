@@ -1802,8 +1802,8 @@ function drawGroundPresents(c) {
 }
 
 function throwBackBall(x, y) {
-  // flies back out toward the viewer — grows the whole way, then splats the screen
-  const tx = W / 2, ty = H - 26;
+  // flies back out toward the center of the screen — grows the whole way, then splats
+  const tx = W / 2, ty = H * 0.5;
   const T = rand(0.5, 0.75);
   userBalls.push({
     x, y,
@@ -1889,7 +1889,15 @@ function drawFight(c, t, dt) {
       b.y += b.vy * dt;
       b.r = b.r0 + b.grow * b.age;
       if (b.age >= b.T) {
-        splats.push({ x: b.x, y: b.y, r: b.r, life: 1 });
+        splats.push({
+          x: b.x, y: b.y, r: b.r, life: 1,
+          pts: Array.from({ length: 9 }, () => 0.62 + Math.random() * 0.75),
+          drops: Array.from({ length: 5 }, () => ({
+            a: rand(0, Math.PI * 2),
+            d: 1.15 + Math.random() * 0.95,
+            s: 0.16 + Math.random() * 0.24,
+          })),
+        });
         userBalls.splice(i, 1);
       } else {
         c.fillStyle = "#ffffff";
@@ -1948,7 +1956,7 @@ function drawFight(c, t, dt) {
     }
   }
 
-  // snow splats on the screen
+  // snow splats on the screen — irregular splash, not a plain circle
   for (let i = splats.length - 1; i >= 0; i--) {
     const s = splats[i];
     s.life -= dt * 2.4;
@@ -1956,12 +1964,24 @@ function drawFight(c, t, dt) {
     if (s.life <= 0) { splats.splice(i, 1); continue; }
     c.globalAlpha = Math.max(0, s.life) * 0.9;
     c.fillStyle = "#ffffff";
-    c.beginPath(); c.arc(s.x, s.y, s.r, 0, Math.PI * 2); c.fill();
+    // jagged snow-splat blob
     c.beginPath();
-    c.arc(s.x - s.r * 0.5, s.y + s.r * 0.5, s.r * 0.26, 0, Math.PI * 2);
-    c.arc(s.x + s.r * 0.55, s.y + s.r * 0.42, s.r * 0.2, 0, Math.PI * 2);
-    c.arc(s.x + s.r * 0.08, s.y + s.r * 0.72, s.r * 0.18, 0, Math.PI * 2);
+    const n = s.pts.length;
+    for (let k = 0; k <= n; k++) {
+      const ang = (k / n) * Math.PI * 2;
+      const rad = s.r * s.pts[k % n];
+      const px = s.x + Math.cos(ang) * rad;
+      const py = s.y + Math.sin(ang) * rad;
+      if (k === 0) c.moveTo(px, py); else c.lineTo(px, py);
+    }
+    c.closePath();
     c.fill();
+    // droplets flung outward
+    s.drops.forEach((d) => {
+      c.beginPath();
+      c.arc(s.x + Math.cos(d.a) * s.r * d.d, s.y + Math.sin(d.a) * s.r * d.d, s.r * d.s, 0, Math.PI * 2);
+      c.fill();
+    });
     c.globalAlpha = 1;
   }
 
