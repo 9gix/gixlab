@@ -561,6 +561,7 @@ function collapseText() {
       const oldTop = textTop[x];
       textTop[x] += excess * 0.2;
       clearTextStrip(x, oldTop, textTop[x]);
+      fillTextColumn(x, textTop[x]);
       stamp(x, textTop[x], rand(1, 2.2));
     }
     // left neighbor is the peak
@@ -570,7 +571,9 @@ function collapseText() {
       const oldTopL = textTop[x - 1];
       textTop[x - 1] += move;
       clearTextStrip(x - 1, oldTopL, textTop[x - 1]);
+      fillTextColumn(x - 1, textTop[x - 1]);
       textTop[x] -= move;
+      fillTextColumn(x, textTop[x]);
       stamp(x - 0.5, textTop[x], rand(1, 2.2));
     }
     // right neighbor is the peak
@@ -580,7 +583,9 @@ function collapseText() {
       const oldTopR = textTop[x + 1];
       textTop[x + 1] += move;
       clearTextStrip(x + 1, oldTopR, textTop[x + 1]);
+      fillTextColumn(x + 1, textTop[x + 1]);
       textTop[x] -= move;
+      fillTextColumn(x, textTop[x]);
       stamp(x + 0.5, textTop[x], rand(1, 2.2));
     }
   }
@@ -589,6 +594,16 @@ function collapseText() {
 // wipe the slumped strip so no snow stays floating between the text lines
 function clearTextStrip(x, oldTop, newTop) {
   pileCtx.clearRect(x - 2, oldTop - 4, 4, newTop - oldTop + 5);
+}
+
+// stamp overlapping snow down the column so the pile reads solid — no hollow trails
+function fillTextColumn(x, topY) {
+  const botY = letterTop[x];
+  if (botY <= topY + 0.5) return;
+  stamp(x, topY, rand(1.6, 2.6));
+  for (let y = topY + 3; y < botY; y += 3) {
+    stamp(x, y, rand(1.6, 2.6));
+  }
 }
 
 // --- the family: snowball fights, snowmen & shoveling ---
