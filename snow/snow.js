@@ -63,6 +63,7 @@ function makeFlake(layer, y) {
     phase: rand(0, Math.PI * 2),
     sway: rand(0.3, 0.9) * (0.5 + layer * 0.4),
     sprite: layer === 2 && Math.random() < 0.25 ? spriteBlue : spriteWhite,
+    slideDir: 0,
     x: rand(0, W),
     y: y !== undefined ? y : rand(-40, -5),
   };
@@ -275,9 +276,25 @@ function loop(now) {
 
     // land on text or on the ground drifts
     if (maskHit(f.x, f.y + f.size)) {
-      stamp(f.x, f.y, f.size);
-      flakes[i] = makeFlake(f.layer, -rand(5, 60));
-      continue;
+      const leftFree = !maskHit(f.x - 1, f.y + f.size);
+      const rightFree = !maskHit(f.x + 1, f.y + f.size);
+      if (f.slideDir === 0) {
+        // pick a slide side once per contact, preferring the wind direction
+        f.slideDir = rightFree ? (wind >= 0 ? 1 : (leftFree ? -1 : 0))
+                     : leftFree ? -1 : 0;
+      }
+      const dir = f.slideDir;
+      if (dir !== 0 && !maskHit(f.x + dir, f.y + f.size)) {
+        f.x += dir; // slide down along the side of the letter
+      } else if (dir !== 0 && !maskHit(f.x - dir, f.y + f.size)) {
+        f.x -= dir;
+        f.slideDir = -dir;
+      } else {
+        // resting on top of a letter → accumulate
+        stamp(f.x, f.y, f.size);
+        flakes[i] = makeFlake(f.layer, -rand(5, 60));
+        continue;
+      }
     }
     const col = f.x | 0;
     if (col >= 0 && col < W && f.y >= H - drifts[col] - f.size) {
