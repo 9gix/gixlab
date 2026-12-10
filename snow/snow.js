@@ -28,6 +28,7 @@ let pileCtx;
 let treeCanvas;     // pre-rendered christmas tree + presents
 let drifts;         // ground snow heightfield, drifts[x] = px from bottom
 let textTop;        // top y of snow accumulated on the message text per column
+let messageLineHeight = 0;
 let stars = [];
 let flakes = [];
 const mouse = { x: -9999, y: -9999 };
@@ -499,6 +500,7 @@ function rebuildScene() {
   const maskCtx = mask.getContext("2d");
   maskCtx.font = getURLParameter("font") || getFont();
   const lineHeight = parseInt(getURLParameter("line-height"), 10) || getLineHeight();
+  messageLineHeight = lineHeight;
   fillTextMultiLine(maskCtx, getURLParameter("message") || "Wishing you joy, warmth, and a Merry Christmas!",
     W * 0.2, H * 0.2, W * 0.6, lineHeight);
   maskData = maskCtx.getImageData(0, 0, W, H).data;
@@ -526,13 +528,13 @@ function maskHit(x, y) {
 // stamp a soft snow blob onto the pile layer
 function stamp(x, y, size) {
   const s = size * FLAKE_SCALE;
-  pileCtx.globalAlpha = 0.65;
+  pileCtx.globalAlpha = 0.7;
   pileCtx.drawImage(dotWhite, x - s / 2, y - s / 2, s, s);
-  // scatter smaller blobs to soften seams and fill gaps between landings
-  const o = size * 1.3;
-  pileCtx.globalAlpha = 0.4;
-  pileCtx.drawImage(dotWhite, x - o - s * 0.3, y - s * 0.3, s * 0.65, s * 0.65);
-  pileCtx.drawImage(dotWhite, x + o - s * 0.35, y - s * 0.35, s * 0.7, s * 0.7);
+  // tight scatter to soften seams without leaving floating patches
+  const o = size * 0.9;
+  pileCtx.globalAlpha = 0.35;
+  pileCtx.drawImage(dotWhite, x - o - s * 0.25, y - s * 0.25, s * 0.5, s * 0.5);
+  pileCtx.drawImage(dotWhite, x + o - s * 0.25, y - s * 0.25, s * 0.5, s * 0.5);
   pileCtx.globalAlpha = 1;
 }
 
@@ -545,13 +547,15 @@ function settleDrifts() {
     const avg = (drifts[x - 1] + drifts[x + 1]) / 2;
     if (avg > drifts[x] + 0.3) {
       const d = Math.min(drifts[x] + (avg - drifts[x]) * 0.12, H * 0.16);
-      stamp(x, H - d - 1, rand(1.5, 3));
+      stamp(x, H - d - 1, rand(1, 2.2));
       drifts[x] = d;
     }
   }
 }
 
 function settleTextTops() {
+  // cap the fill rise so a line never bridges down to the next one
+  const maxRise = Math.max(8, messageLineHeight * 0.22);
   for (let i = 0; i < 60; i++) {
     const x = 1 + randInt(W - 2);
     if (textTop[x] >= H) continue;
@@ -561,9 +565,10 @@ function settleTextTops() {
     if (lHas && rHas) target = Math.max(textTop[x - 1], textTop[x + 1]);
     else if (lHas) target = textTop[x - 1];
     else if (rHas) target = textTop[x + 1];
-    if (target < textTop[x] - 0.3) {
-      const filled = textTop[x] + (target - textTop[x]) * 0.12;
-      stamp(x, filled, rand(1.5, 3));
+    const rise = textTop[x] - target;
+    if (rise > 0.3 && rise < maxRise) {
+      const filled = textTop[x] - rise * 0.12;
+      stamp(x, filled, rand(1, 2.2));
       textTop[x] = filled;
     }
   }
