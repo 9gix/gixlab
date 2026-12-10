@@ -572,80 +572,31 @@ function drawBuildSnowman(c, dt) {
 }
 
 // steep or top-heavy piles slump: snow transfers from the peak to lower neighbors
-function collapseText() {
-  const maxDiff = 5;
-  const maxPile = H * 0.025;
-  const rowGap = messageLineHeight * 0.5; // never bridge across text lines
-  for (let i = 0; i < 80; i++) {
-    const x = 1 + randInt(W - 2);
+// Snow rests on the glyphs like snow on a branch: it piles where it lands, then
+// relaxes toward the angle of repose (slumping off peaks into the hollows) and
+// never rises so high that one line bridges down to the next. Pure heightfield —
+// no pixel stamping, so nothing can glitch against the renderer.
+function relaxTextSnow() {
+  const maxRise = Math.max(8, messageLineHeight * 0.22);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let x = 1; x < W - 1; x++) {
+      if (textTop[x] >= H) continue;
+      const l = textTop[x - 1], r = textTop[x + 1];
+      let target;
+      if (l < H && r < H) target = (l + r) / 2;
+      else if (l < H) target = l;
+      else if (r < H) target = r;
+      else continue;
+      const diff = target - textTop[x];
+      if (diff > 0.2) textTop[x] += diff * 0.25;
+      else if (diff < -0.2) textTop[x] += diff * 0.25;
+    }
+  }
+  // cap the rise so a line never bridges down to the next one
+  for (let x = 0; x < W; x++) {
     if (textTop[x] >= H) continue;
-    // top-heavy: cap the pile above the letter
-    if (letterTop[x] - textTop[x] > maxPile) {
-      const excess = letterTop[x] - textTop[x] - maxPile;
-      const oldTop = textTop[x];
-      textTop[x] += excess * 0.2;
-      clearTextStrip(x, oldTop, textTop[x]);
-      fillTextColumn(x, textTop[x]);
-      stamp(x, textTop[x], rand(1, 2.2));
-    }
-    // left neighbor is the peak
-    const dL = textTop[x] - textTop[x - 1];
-    if (textTop[x - 1] < H && dL > maxDiff && dL < rowGap) {
-      const move = dL * 0.12;
-      const oldTopL = textTop[x - 1];
-      textTop[x - 1] += move;
-      clearTextStrip(x - 1, oldTopL, textTop[x - 1]);
-      fillTextColumn(x - 1, textTop[x - 1]);
-      textTop[x] -= move;
-      fillTextColumn(x, textTop[x]);
-      stamp(x - 0.5, textTop[x], rand(1, 2.2));
-    }
-    // right neighbor is the peak
-    const dR = textTop[x] - textTop[x + 1];
-    if (textTop[x + 1] < H && dR > maxDiff && dR < rowGap) {
-      const move = dR * 0.12;
-      const oldTopR = textTop[x + 1];
-      textTop[x + 1] += move;
-      clearTextStrip(x + 1, oldTopR, textTop[x + 1]);
-      fillTextColumn(x + 1, textTop[x + 1]);
-      textTop[x] -= move;
-      fillTextColumn(x, textTop[x]);
-      stamp(x + 0.5, textTop[x], rand(1, 2.2));
-    }
-  }
-}
-
-// wipe the slumped strip so no snow stays floating between the text lines
-function clearTextStrip(x, oldTop, newTop) {
-  pileCtx.clearRect(x - 2, oldTop - 4, 4, newTop - oldTop + 5);
-}
-
-// stamp overlapping snow down the column so the pile reads solid — no hollow trails
-function fillTextColumn(x, topY) {
-  const botY = letterTop[x];
-  if (botY <= topY + 0.5) return;
-  stamp(x, topY, rand(1.6, 2.6));
-  for (let y = topY + 3; y < botY; y += 3) {
-    stamp(x, y, rand(1.6, 2.6));
-  }
-}
-
-// gently settle the ridge so the text snow reads as one smooth drift instead
-// of a row of spiky landing points; slumps wipe, rises backfill — no hollows
-function smoothTextSnow() {
-  for (let x = 1; x < W - 1; x++) {
-    if (textTop[x] >= H || textTop[x - 1] >= H || textTop[x + 1] >= H) continue;
-    const target = (textTop[x - 1] + textTop[x] * 2 + textTop[x + 1]) / 4;
-    const diff = target - textTop[x];
-    if (Math.abs(diff) < 0.3) continue;
-    const oldTop = textTop[x];
-    textTop[x] += diff * 0.3;
-    if (textTop[x] > oldTop) {
-      clearTextStrip(x, oldTop, textTop[x]); // ridge slumped — wipe the strip
-    } else {
-      for (let y = textTop[x]; y < oldTop; y += 3) stamp(x, y, 1.6 + (x % 3) * 0.25);
-    }
-    stamp(x, textTop[x], 1.5 + (x % 3) * 0.25);
+    const minTop = letterTop[x] - maxRise;
+    if (textTop[x] < minTop) textTop[x] = minTop;
   }
 }
 
@@ -679,22 +630,27 @@ function drawTextSnow() {
   for (let x = textBounds.x0; x <= textBounds.x1; x++) {
     const segs = letterSegs[x];
     if (!segs || !segs.length) continue;
+    let first = true;
     for (let s = 0; s < segs.length; s++) {
       const top = segs[s][0];
+      const h = segs[s][1] - top + 1;
+      if (h < 3) continue; // hairline fragment — too small to hold snow
+      // depth scales with the feature (angle of repose on a thin twig vs a branch):
+      // a flourish tip gets a shallow dusting, a full stroke the real cap — no blobs
+      const maxD = first ? 10 : 8;
+      const depth = Math.min(maxD, Math.max(2, h - 2));
+      const surface = first ? Math.min(sm[x], top - depth) : top - depth;
       const bot = top + 2;
-      // topmost glyph uses the smoothed/accumulated surface; lower glyphs get an even dusting
-      const surface = s === 0 ? Math.min(sm[x], top - 10) : top - 8;
       if (bot > surface) pileCtx.fillRect(x, surface, 1, bot - surface);
-      if (s === 0 && x % 2 === 0) {
-        stamp(x, surface, 1.7 + (x % 3) * 0.3); // soft rim on the most visible (top) line
-      } else {
-        // cheap stepped rim for lower glyphs — avoids ~2700 drawImage calls per frame
+      if (h >= 6) {
+        // soft stepped rim so the cap edge reads as settled snow, not a slab
         pileCtx.globalAlpha = 0.5;
         pileCtx.fillRect(x, surface - 2, 1, 2);
         pileCtx.globalAlpha = 0.25;
         pileCtx.fillRect(x, surface - 3, 1, 1);
         pileCtx.globalAlpha = 1;
       }
+      first = false;
     }
   }
 }
@@ -2511,27 +2467,6 @@ function decaySnow(dt) {
   }
 }
 
-function settleTextTops() {
-  // cap the fill rise so a line never bridges down to the next one
-  const maxRise = Math.max(8, messageLineHeight * 0.22);
-  for (let i = 0; i < 60; i++) {
-    const x = 1 + randInt(W - 2);
-    if (textTop[x] >= H) continue;
-    const lHas = textTop[x - 1] < H;
-    const rHas = textTop[x + 1] < H;
-    let target = textTop[x];
-    if (lHas && rHas) target = Math.max(textTop[x - 1], textTop[x + 1]);
-    else if (lHas) target = textTop[x - 1];
-    else if (rHas) target = textTop[x + 1];
-    const rise = textTop[x] - target;
-    if (rise > 0.3 && rise < maxRise) {
-      const filled = textTop[x] - rise * 0.12;
-      stamp(x, filled, rand(1, 2.2));
-      textTop[x] = filled;
-    }
-  }
-}
-
 let last = 0;
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05) || 0.016;
@@ -2598,8 +2533,7 @@ function loop(now) {
         f.x -= dir;
         f.slideDir = -dir;
       } else {
-        // resting on top → accumulate
-        stamp(f.x, f.y, f.size);
+        // resting on top → accumulate (heightfield only; the renderer draws it)
         textTop[col] = Math.min(textTop[col], f.y);
         flakes[i] = makeFlake(f.layer, -rand(5, 60));
         continue;
@@ -2635,9 +2569,7 @@ function loop(now) {
 
   settleDrifts();
   decaySnow(dt);
-  settleTextTops();
-  collapseText();
-  smoothTextSnow();
+  relaxTextSnow();
   requestAnimationFrame(loop);
 }
 
