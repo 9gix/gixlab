@@ -26,6 +26,7 @@ let maskData;       // text pixels (alpha), used for landing collision
 let pile;           // accumulated snow (landed flakes stamped here)
 let pileCtx;
 let treeCanvas;     // pre-rendered christmas tree + presents
+let treeLights = []; // light positions for the blinking overlay
 let drifts;         // ground snow heightfield, drifts[x] = px from bottom
 let textTop;        // top y of snow accumulated on the message text per column
 let letterTop;      // topmost text pixel y per column (for pile-height cap)
@@ -271,6 +272,7 @@ function pointOnQuad(p0, cp, p1, t) {
 }
 
 function drawTree(c) {
+  treeLights = [];
   const th = H * 0.28;
   const cx = W * 0.5;
   const baseY = H;
@@ -314,6 +316,7 @@ function drawTree(c) {
       c.beginPath(); c.arc(p.x, p.y, 4, 0, Math.PI * 2); c.fill();
       c.globalAlpha = 1;
       c.beginPath(); c.arc(p.x, p.y, 1.8, 0, Math.PI * 2); c.fill();
+      treeLights.push({ x: p.x, y: p.y, col, phase: rand(0, Math.PI * 2), speed: rand(1.6, 4.6) });
     }
   });
 
@@ -339,6 +342,29 @@ function drawTree(c) {
   c.fillRect(cx - 22, sy - 22, 44, 44);
   c.fillStyle = "#fde68a";
   drawStar(c, cx, sy, 5, 9, 4);
+}
+
+// blinking overlay for the pre-rendered tree lights
+function drawTreeLights(c, t) {
+  for (const L of treeLights) {
+    const tw = 0.5 + 0.5 * Math.sin(t * 0.001 * L.speed + L.phase);
+    const a = 0.12 + 0.88 * tw * tw;
+    c.globalAlpha = a * 0.4;
+    c.fillStyle = L.col;
+    c.beginPath(); c.arc(L.x, L.y, 4.5, 0, Math.PI * 2); c.fill();
+    c.globalAlpha = a;
+    c.beginPath(); c.arc(L.x, L.y, 1.6, 0, Math.PI * 2); c.fill();
+  }
+  // soft pulsing halo around the star
+  const th = H * 0.28, cx = W * 0.5, sy = H - th;
+  const p = 0.6 + 0.4 * Math.sin(t * 0.0016);
+  const g = c.createRadialGradient(cx, sy, 0, cx, sy, 26);
+  g.addColorStop(0, "rgba(255,220,120," + (0.35 * p).toFixed(3) + ")");
+  g.addColorStop(1, "rgba(255,220,120,0)");
+  c.globalAlpha = 1;
+  c.fillStyle = g;
+  c.fillRect(cx - 26, sy - 26, 52, 52);
+  c.globalAlpha = 1;
 }
 
 function drawGift(c, x, w, h, boxColor, ribbonColor) {
@@ -380,12 +406,24 @@ function snowmanX() {
   return Math.max(cx - tw * 1.35, H * 0.09);
 }
 
-function drawSnowFigure(c, x, baseY, R, decorate) {
-  // three snowballs
+function drawSnowFigure(c, x, baseY, R, decorate, grow) {
+  const g = grow === undefined ? 1 : Math.min(1, Math.max(0, grow));
   c.fillStyle = "#f4f7fc";
+  // bottom ball — the first snowball, always present
   c.beginPath(); c.arc(x, baseY - R, R, 0, Math.PI * 2); c.fill();
-  c.beginPath(); c.arc(x, baseY - R * 2.55, R * 0.72, 0, Math.PI * 2); c.fill();
-  c.beginPath(); c.arc(x, baseY - R * 3.85, R * 0.5, 0, Math.PI * 2); c.fill();
+  // middle ball rolls in once enough snow has been collected
+  let midY = baseY - R * 2.55, rm = R * 0.72;
+  if (g > 0.35) {
+    rm = R * 0.72 * Math.min(1, 0.3 + ((g - 0.35) / 0.3) * 0.7);
+    midY = baseY - R * 1.83 - rm;
+    c.beginPath(); c.arc(x, midY, rm, 0, Math.PI * 2); c.fill();
+  }
+  // head appears last
+  if (g > 0.65) {
+    const rh = R * 0.5 * Math.min(1, 0.3 + ((g - 0.65) / 0.3) * 0.7);
+    const headY = midY - rm - rh * 1.16;
+    c.beginPath(); c.arc(x, headY, rh, 0, Math.PI * 2); c.fill();
+  }
   // soft shading on the underside
   c.fillStyle = "rgba(185,200,228,0.35)";
   c.beginPath(); c.ellipse(x, baseY - R * 0.35, R * 0.85, R * 0.4, 0, 0, Math.PI); c.fill();
@@ -452,13 +490,15 @@ function drawSnowman(c, x) {
   drawSnowFigure(c, x, H, H * 0.04, true);
 }
 
-function drawBuildSnowman(c) {
+function drawBuildSnowman(c, dt) {
   if (build.mode !== "build" || build.stage <= 0) return;
-  const scale = build.stage / build.patches;
-  const R = H * 0.038 * (0.1 + 0.9 * scale); // a small section per trip, no instant snowman
+  // ease the visual size so each patch grows the snowman smoothly
+  build.g += (build.gTarget - build.g) * Math.min(1, dt * 3.5);
+  const g = build.g;
+  const R = H * 0.038 * (0.1 + 0.9 * g);
   const col = Math.max(0, Math.min(W - 1, build.x | 0));
   const baseY = H - Math.min(drifts[col] || 0, R * 0.5); // grounded, never perched
-  drawSnowFigure(c, build.x, baseY, R, scale >= 0.98);
+  drawSnowFigure(c, build.x, baseY, R, g >= 0.98, g);
 }
 
 // steep or top-heavy piles slump: snow transfers from the peak to lower neighbors
@@ -513,7 +553,7 @@ cast.forEach((ch) => {
 });
 
 const ball = { state: "held", owner: 2, x: 0, y: 0, t: 0, T: 0.9, r: 0.45, arc: 0.02, thrower: 2, aimAt: -1, volleys: 0, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
-const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, stage: 0, patches: 8 };
+const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, stage: 0, patches: 8, g: 0, gTarget: 0 };
 
 function kidBounds() {
   return [H * 0.05, W - H * 0.05];
@@ -613,6 +653,8 @@ function startBuild() {
   build.mode = "build";
   build.x = pickClearSpot();
   build.stage = 0;
+  build.g = 0;
+  build.gTarget = 0;
   build.patches = randInt(9, 13);
   ball.state = "held";
   ball.owner = 2;
@@ -998,6 +1040,7 @@ function updateChar(ch, i, dt) {
     if (ch.timer <= 0) {
       ch.carrying = false;
       build.stage++;
+      build.gTarget = build.stage / build.patches;
       const col = Math.max(0, Math.min(W - 1, build.x | 0));
       impactPuff(build.x, H - drifts[col] - H * 0.03, 4);
       if (build.stage >= build.patches) {
@@ -1197,28 +1240,39 @@ function updateSnowmen(dt) {
     const left = drifts[Math.max(0, (x - R * 1.6) | 0)];
     const right = drifts[Math.min(W - 1, (x + R * 1.6) | 0)];
 
-    // a heavy pile on one side pushes the snowman over
-    if (Math.max(left, right) > H * 0.025 && Math.abs(left - right) > H * 0.038) {
+    const diff = Math.abs(left - right);
+    const heavy = Math.max(left, right);
+
+    // big imbalance: the heavy side pushes it over
+    if (heavy > H * 0.03 && diff > H * 0.06) {
       s.state = "topple";
       s.dir = left > right ? 1 : -1;
       return;
     }
+    // moderate imbalance: wobble but stay up
+    if (heavy > H * 0.02 && diff > H * 0.03) {
+      s.wob = Math.max(s.wob, Math.min(1, diff / (H * 0.06)));
+    }
     // a sudden collapse nearby dumps snow onto the snowman
-    if (s.prevL >= 0 && (s.prevL - left > H * 0.028 || s.prevR - right > H * 0.028)) {
-      s.state = "topple";
-      s.dir = s.prevL - left > s.prevR - right ? 1 : -1;
-      s.prevL = left;
-      s.prevR = right;
-      return;
+    if (s.prevL >= 0) {
+      const dropL = s.prevL - left, dropR = s.prevR - right;
+      if (dropL > H * 0.035 || dropR > H * 0.035) {
+        s.state = "topple";
+        s.dir = dropL > dropR ? 1 : -1;
+        s.prevL = left;
+        s.prevR = right;
+        return;
+      }
+      if (dropL > H * 0.012 || dropR > H * 0.012) s.wob = Math.max(s.wob, 0.6);
     }
     s.prevL = left;
     s.prevR = right;
 
-    // sunken in a cleared hole: wobbly, any footfall topples it
-    if (own < left - H * 0.012 || own < right - H * 0.012) {
-      s.wob = 1;
+    // sunken in a cleared hole: wobbly, a footfall nearby tips it
+    if (own < left - H * 0.02 || own < right - H * 0.02) {
+      s.wob = Math.max(s.wob, 0.5);
       for (const ch of cast) {
-        if (ch.moving && Math.abs(ch.x - x) < R * 2.5) {
+        if (ch.moving && Math.abs(ch.x - x) < R * 1.2) {
           s.state = "topple";
           s.dir = ch.x >= x ? -1 : 1;
           break;
@@ -1228,7 +1282,7 @@ function updateSnowmen(dt) {
     }
     // a passing kid bumps it over (only while playing, not while building)
     for (const ch of cast) {
-      if (ch.moving && (ch.state === "wander" || ch.state === "chase") && Math.abs(ch.x - x) < R * 0.9) {
+      if (ch.moving && (ch.state === "wander" || ch.state === "chase") && Math.abs(ch.x - x) < R * 0.7) {
         s.state = "topple";
         s.dir = ch.x >= x ? -1 : 1;
         break;
@@ -1266,7 +1320,7 @@ function drawFight(c, t, dt) {
   updateFight(dt);
   updateSnowmen(dt);
   drawFinishedSnowmen(c);
-  drawBuildSnowman(c);
+  drawBuildSnowman(c, dt);
 
   cast.forEach((ch) => {
     let pose = "walk";
@@ -1671,6 +1725,7 @@ function loop(now) {
 
   ctx.drawImage(pile, 0, 0);
   ctx.drawImage(treeCanvas, 0, 0);
+  drawTreeLights(ctx, t);
   drawFight(ctx, t, dt);
   updateSanta(t, dt);
   drawSanta(ctx, t);
