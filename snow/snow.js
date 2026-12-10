@@ -671,18 +671,19 @@ function drawTextSnow() {
   for (let x = textBounds.x0; x <= textBounds.x1; x++) if (textTop[x] < minY) minY = textTop[x];
   if (minY >= H - 0.5) return; // no snow on the text yet
   if (!letterSegs) return;
+  // clear the whole text band once — a per-column 3px clearRect erased the cap
+  // the previous column had just drawn, leaving only sparse stubs behind
+  pileCtx.clearRect(textBounds.x0 - 4, minY - 24,
+    textBounds.x1 - textBounds.x0 + 8, textBounds.y1 + 8 - (minY - 24));
   pileCtx.fillStyle = "rgba(240,246,255,0.96)";
   for (let x = textBounds.x0; x <= textBounds.x1; x++) {
     const segs = letterSegs[x];
     if (!segs || !segs.length) continue;
-    // wipe stray snow across the column, then set a clean cap on every glyph
-    const colBottom = segs[segs.length - 1][1] + 3;
-    pileCtx.clearRect(x - 1, minY - 10, 3, colBottom - (minY - 10));
     for (let s = 0; s < segs.length; s++) {
       const top = segs[s][0];
       const bot = top + 2;
       // topmost glyph uses the smoothed/accumulated surface; lower glyphs get an even dusting
-      const surface = s === 0 ? Math.min(sm[x], top - 13) : top - 11;
+      const surface = s === 0 ? Math.min(sm[x], top - 10) : top - 8;
       if (bot > surface) pileCtx.fillRect(x, surface, 1, bot - surface);
       if (s === 0 && x % 2 === 0) {
         stamp(x, surface, 1.7 + (x % 3) * 0.3); // soft rim on the most visible (top) line
