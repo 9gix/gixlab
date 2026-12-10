@@ -31,6 +31,8 @@ let drifts;         // ground snow heightfield, drifts[x] = px from bottom
 let packed;         // packed (walked-on) snow per column — the part that never decays
 let textTop;        // top y of snow accumulated on the message text per column
 let letterTop;      // topmost text pixel y per column (for pile-height cap)
+let letterSegs;     // per-column list of [top, bottom] glyph runs — a snow cap sits on each
+let textSig = NaN;  // signature of textTop — caps are only redrawn when it changes
 let textBounds;     // bounding box of the message text
 let messageLineHeight = 0;
 let stars = [];
@@ -583,6 +585,7 @@ function collapseText() {
       const oldTop = textTop[x];
       textTop[x] += excess * 0.2;
       clearTextStrip(x, oldTop, textTop[x]);
+      fillTextColumn(x, textTop[x]);
       stamp(x, textTop[x], rand(1, 2.2));
     }
     // left neighbor is the peak
@@ -592,7 +595,9 @@ function collapseText() {
       const oldTopL = textTop[x - 1];
       textTop[x - 1] += move;
       clearTextStrip(x - 1, oldTopL, textTop[x - 1]);
+      fillTextColumn(x - 1, textTop[x - 1]);
       textTop[x] -= move;
+      fillTextColumn(x, textTop[x]);
       stamp(x - 0.5, textTop[x], rand(1, 2.2));
     }
     // right neighbor is the peak
@@ -602,7 +607,9 @@ function collapseText() {
       const oldTopR = textTop[x + 1];
       textTop[x + 1] += move;
       clearTextStrip(x + 1, oldTopR, textTop[x + 1]);
+      fillTextColumn(x + 1, textTop[x + 1]);
       textTop[x] -= move;
+      fillTextColumn(x, textTop[x]);
       stamp(x + 0.5, textTop[x], rand(1, 2.2));
     }
   }
@@ -623,13 +630,35 @@ function fillTextColumn(x, topY) {
   }
 }
 
-// redraw the snow on the message as one smooth ridge — kills hollows, jagged
-// peaks and stray flecks near the text; lower rows keep whatever snow they hold
-function drawTextSnowSurface() {
+// gently settle the ridge so the text snow reads as one smooth drift instead
+// of a row of spiky landing points; slumps wipe, rises backfill — no hollows
+function smoothTextSnow() {
+  for (let x = 1; x < W - 1; x++) {
+    if (textTop[x] >= H || textTop[x - 1] >= H || textTop[x + 1] >= H) continue;
+    const target = (textTop[x - 1] + textTop[x] * 2 + textTop[x + 1]) / 4;
+    const diff = target - textTop[x];
+    if (Math.abs(diff) < 0.3) continue;
+    const oldTop = textTop[x];
+    textTop[x] += diff * 0.3;
+    if (textTop[x] > oldTop) {
+      clearTextStrip(x, oldTop, textTop[x]); // ridge slumped — wipe the strip
+    } else {
+      for (let y = textTop[x]; y < oldTop; y += 3) stamp(x, y, 1.6 + (x % 3) * 0.25);
+    }
+    stamp(x, textTop[x], 1.5 + (x % 3) * 0.25);
+  }
+}
+
+// render the text snow as solid caps that rest ON the letters: a smoothed
+// surface (never sinking below a letter top), solid body, soft feathery rim —
+// same look as the ground drifts, no sparse streaks or hollow gaps
+function drawTextSnow() {
   if (textBounds.x1 <= textBounds.x0) return;
-  let minY = H;
-  for (let x = textBounds.x0; x <= textBounds.x1; x++) if (textTop[x] < minY) minY = textTop[x];
-  if (minY >= H - 0.5) return; // no snow on the text at all
+  // only redraw when the snow surface actually moved — otherwise the cached caps stand
+  let sig = 0;
+  for (let x = textBounds.x0; x <= textBounds.x1; x++) sig += textTop[x] * ((x % 31) + 1);
+  if (sig === textSig) return;
+  textSig = sig;
   const sm = Float32Array.from(textTop);
   for (let pass = 0; pass < 2; pass++) {
     for (let x = textBounds.x0 + 1; x < textBounds.x1; x++) {
@@ -638,17 +667,34 @@ function drawTextSnowSurface() {
       }
     }
   }
-  pileCtx.fillStyle = "#f6f9fe";
+  let minY = H;
+  for (let x = textBounds.x0; x <= textBounds.x1; x++) if (textTop[x] < minY) minY = textTop[x];
+  if (minY >= H - 0.5) return; // no snow on the text yet
+  if (!letterSegs) return;
+  pileCtx.fillStyle = "rgba(240,246,255,0.96)";
   for (let x = textBounds.x0; x <= textBounds.x1; x++) {
-    if (textTop[x] >= H - 0.5 || letterTop[x] >= H) continue; // bare column or empty gap
-    const top = sm[x];
-    const bot = letterTop[x] + 3;
-    pileCtx.clearRect(x - 1, minY - 8, 3, bot - (minY - 8)); // wipe stray flecks above the ridge
-    if (bot > top) pileCtx.fillRect(x, top, 1, bot - top);
-  }
-  for (let x = textBounds.x0; x <= textBounds.x1; x += 3) {
-    if (textTop[x] >= H - 0.5 || letterTop[x] >= H) continue;
-    stamp(x, sm[x] + 1, 1.6 + (x % 3) * 0.25); // soft, evenly varied snowy rim
+    const segs = letterSegs[x];
+    if (!segs || !segs.length) continue;
+    // wipe stray snow across the column, then set a clean cap on every glyph
+    const colBottom = segs[segs.length - 1][1] + 3;
+    pileCtx.clearRect(x - 1, minY - 10, 3, colBottom - (minY - 10));
+    for (let s = 0; s < segs.length; s++) {
+      const top = segs[s][0];
+      const bot = top + 2;
+      // topmost glyph uses the smoothed/accumulated surface; lower glyphs get an even dusting
+      const surface = s === 0 ? Math.min(sm[x], top - 13) : top - 11;
+      if (bot > surface) pileCtx.fillRect(x, surface, 1, bot - surface);
+      if (s === 0 && x % 2 === 0) {
+        stamp(x, surface, 1.7 + (x % 3) * 0.3); // soft rim on the most visible (top) line
+      } else {
+        // cheap stepped rim for lower glyphs — avoids ~2700 drawImage calls per frame
+        pileCtx.globalAlpha = 0.5;
+        pileCtx.fillRect(x, surface - 2, 1, 2);
+        pileCtx.globalAlpha = 0.25;
+        pileCtx.fillRect(x, surface - 3, 1, 1);
+        pileCtx.globalAlpha = 1;
+      }
+    }
   }
 }
 
@@ -682,7 +728,7 @@ function isFight() { return build.mode === "fight" || build.breakActive; }
 
 function haulingSledge() {
   const s = cast[0].state;
-  return s === "toBarrowSpot" || s === "loadBarrow" || s === "pushBarrow" || s === "dumpBarrow";
+  return s === "fetchSledge" || s === "toBarrowSpot" || s === "loadBarrow" || s === "pushBarrow" || s === "dumpBarrow";
 }
 
 // the most distant meaningful pile — Eugene hauls the far snow in
@@ -841,6 +887,7 @@ function startBuild() {
   ball.state = "held";
   ball.owner = 2;
   cast.forEach((ch) => {
+    if (ch.barrow && haulingSledge()) return; // Eugene finishes his haul first
     ch.carrying = false;
     ch.timer = 0;
     if (ch.role === "adult") {
@@ -1236,15 +1283,6 @@ function updateChar(ch, i, dt) {
     ch.jumpT = 0.5;
   }
 
-  // a fight started while he was hauling snow — drop the barrow and join in
-  if (build.mode === "fight" && (ch.state === "fetchSledge" || ch.state === "toBarrowSpot" || ch.state === "loadBarrow" ||
-      ch.state === "pushBarrow" || ch.state === "dumpBarrow")) {
-    ch.state = "wander";
-    ch.timer = rand(0.5, 1.5);
-    ch.goalX = ch.x;
-    ch.load = 0;
-  }
-
   // glide over the drifts instead of bouncing on every column step
   const surfTarget = H - windowDrift(ch.x);
   ch.baseYS += (surfTarget - ch.baseYS) * Math.min(1, dt * 8);
@@ -1578,6 +1616,7 @@ function updateChar(ch, i, dt) {
         ball.state = "held";
         ball.owner = randInt(2, 4);
         cast.forEach((kk, ii) => {
+          if (kk.barrow && haulingSledge()) return; // Eugene finishes his haul first
           kk.state = "wander";
           kk.timer = rand(0.5, 1.5);
           kk.goalX = kk.x;
@@ -1891,8 +1930,9 @@ function drawFight(c, t, dt) {
   drawBuildSnowman(c, dt);
   drawGroundPresents(c);
 
-  // parked sledge (when nobody is hauling or riding it)
-  if (!haulingSledge() && !cast.some((ch) => ch.state === "toSledge" || ch.state === "toPeak" || ch.state === "slide")) {
+  // parked sledge (when nobody has hooked up to it or is riding it)
+  const sledgeAttached = ["toBarrowSpot", "loadBarrow", "pushBarrow", "dumpBarrow"].includes(cast[0].state);
+  if (!sledgeAttached && !cast.some((ch) => ch.state === "toSledge" || ch.state === "toPeak" || ch.state === "slide")) {
     const sx = sledge.f * W;
     const col = Math.max(0, Math.min(W - 1, sx | 0));
     drawSledge(c, sx, H - drifts[col], 1, kidU() * 1.5, 0);
@@ -2361,23 +2401,32 @@ function rebuildScene() {
     W * 0.2, H * 0.2, W * 0.6, lineHeight);
   maskData = maskCtx.getImageData(0, 0, W, H).data;
 
-  // per-column text top, so oversized piles can slump
+  // per-column text top (so oversized piles can slump) + glyph segments per column
   letterTop = new Float32Array(W);
   letterTop.fill(H);
+  letterSegs = new Array(W);
+  textSig = NaN;
   textBounds = { x0: W, y0: H, x1: 0, y1: 0 };
   for (let x = 0; x < W; x++) {
-    let first = -1, last = -1;
+    const segs = [];
+    let start = -1, last = -1;
     for (let y = 0; y < H; y++) {
-      if (maskData[(y * W + x) * 4 + 3] > 40) {
-        if (first < 0) first = y;
+      const on = maskData[(y * W + x) * 4 + 3] > 40;
+      if (on) {
+        if (start < 0) start = y;
         last = y;
+      } else if (start >= 0) {
+        segs.push([start, y - 1]);
+        start = -1;
       }
     }
-    if (first >= 0) {
-      letterTop[x] = first;
+    if (start >= 0) segs.push([start, H - 1]);
+    letterSegs[x] = segs;
+    if (segs.length) {
+      letterTop[x] = segs[0][0];
       if (x < textBounds.x0) textBounds.x0 = x;
       if (x > textBounds.x1) textBounds.x1 = x;
-      if (first < textBounds.y0) textBounds.y0 = first;
+      if (segs[0][0] < textBounds.y0) textBounds.y0 = segs[0][0];
       if (last > textBounds.y1) textBounds.y1 = last;
     }
   }
@@ -2499,7 +2548,7 @@ function loop(now) {
   }
   ctx.globalAlpha = 1;
 
-  drawTextSnowSurface();
+  drawTextSnow();
   ctx.drawImage(pile, 0, 0);
   ctx.drawImage(treeCanvas, 0, 0);
   drawTreeLights(ctx, t);
@@ -2587,6 +2636,7 @@ function loop(now) {
   decaySnow(dt);
   settleTextTops();
   collapseText();
+  smoothTextSnow();
   requestAnimationFrame(loop);
 }
 
