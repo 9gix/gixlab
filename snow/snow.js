@@ -28,6 +28,7 @@ let pileCtx;
 let treeCanvas;     // pre-rendered christmas tree + presents
 let treeLights = []; // light positions for the blinking overlay
 let drifts;         // ground snow heightfield, drifts[x] = px from bottom
+let packed;         // packed (walked-on) snow per column — the part that never decays
 let textTop;        // top y of snow accumulated on the message text per column
 let letterTop;      // topmost text pixel y per column (for pile-height cap)
 let textBounds;     // bounding box of the message text
@@ -272,7 +273,7 @@ function pointOnQuad(p0, cp, p1, t) {
 
 function drawTree(c) {
   treeLights = [];
-  const th = H * 0.28;
+  const th = H * 0.2;
   const cx = W * 0.5;
   const baseY = H;
   const tw = th * 0.75;
@@ -355,7 +356,7 @@ function drawTreeLights(c, t) {
     c.beginPath(); c.arc(L.x, L.y, 1.6, 0, Math.PI * 2); c.fill();
   }
   // soft pulsing halo around the star
-  const th = H * 0.28, cx = W * 0.5, sy = H - th;
+  const th = H * 0.2, cx = W * 0.5, sy = H - th;
   const p = 0.6 + 0.4 * Math.sin(t * 0.0016);
   const g = c.createRadialGradient(cx, sy, 0, cx, sy, 26);
   g.addColorStop(0, "rgba(255,220,120," + (0.35 * p).toFixed(3) + ")");
@@ -381,7 +382,7 @@ function drawGift(c, x, w, h, boxColor, ribbonColor) {
 }
 
 function drawPresents(c) {
-  const th = H * 0.28;
+  const th = H * 0.2;
   const cx = W * 0.5;
   const tw = th * 0.75;
   drawGift(c, cx - tw * 0.78, th * 0.2, th * 0.16, "#b91c1c", "#fbbf24");
@@ -582,7 +583,6 @@ function collapseText() {
       const oldTop = textTop[x];
       textTop[x] += excess * 0.2;
       clearTextStrip(x, oldTop, textTop[x]);
-      fillTextColumn(x, textTop[x]);
       stamp(x, textTop[x], rand(1, 2.2));
     }
     // left neighbor is the peak
@@ -592,9 +592,7 @@ function collapseText() {
       const oldTopL = textTop[x - 1];
       textTop[x - 1] += move;
       clearTextStrip(x - 1, oldTopL, textTop[x - 1]);
-      fillTextColumn(x - 1, textTop[x - 1]);
       textTop[x] -= move;
-      fillTextColumn(x, textTop[x]);
       stamp(x - 0.5, textTop[x], rand(1, 2.2));
     }
     // right neighbor is the peak
@@ -604,9 +602,7 @@ function collapseText() {
       const oldTopR = textTop[x + 1];
       textTop[x + 1] += move;
       clearTextStrip(x + 1, oldTopR, textTop[x + 1]);
-      fillTextColumn(x + 1, textTop[x + 1]);
       textTop[x] -= move;
-      fillTextColumn(x, textTop[x]);
       stamp(x + 0.5, textTop[x], rand(1, 2.2));
     }
   }
@@ -624,6 +620,35 @@ function fillTextColumn(x, topY) {
   stamp(x, topY, rand(1.6, 2.6));
   for (let y = topY + 3; y < botY; y += 3) {
     stamp(x, y, rand(1.6, 2.6));
+  }
+}
+
+// redraw the snow on the message as one smooth ridge — kills hollows, jagged
+// peaks and stray flecks near the text; lower rows keep whatever snow they hold
+function drawTextSnowSurface() {
+  if (textBounds.x1 <= textBounds.x0) return;
+  let minY = H;
+  for (let x = textBounds.x0; x <= textBounds.x1; x++) if (textTop[x] < minY) minY = textTop[x];
+  if (minY >= H - 0.5) return; // no snow on the text at all
+  const sm = Float32Array.from(textTop);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let x = textBounds.x0 + 1; x < textBounds.x1; x++) {
+      if (textTop[x] < H && textTop[x - 1] < H && textTop[x + 1] < H) {
+        sm[x] = (textTop[x - 1] + textTop[x] * 2 + textTop[x + 1]) / 4;
+      }
+    }
+  }
+  pileCtx.fillStyle = "#f6f9fe";
+  for (let x = textBounds.x0; x <= textBounds.x1; x++) {
+    if (textTop[x] >= H - 0.5 || letterTop[x] >= H) continue; // bare column or empty gap
+    const top = sm[x];
+    const bot = letterTop[x] + 3;
+    pileCtx.clearRect(x - 1, minY - 8, 3, bot - (minY - 8)); // wipe stray flecks above the ridge
+    if (bot > top) pileCtx.fillRect(x, top, 1, bot - top);
+  }
+  for (let x = textBounds.x0; x <= textBounds.x1; x += 3) {
+    if (textTop[x] >= H - 0.5 || letterTop[x] >= H) continue;
+    stamp(x, sm[x] + 1, 1.6 + (x % 3) * 0.25); // soft, evenly varied snowy rim
   }
 }
 
@@ -1103,20 +1128,21 @@ function depositSnow(x, u, vol) {
 
 // the shovel doesn't clear — it moves the pile a few steps ahead
 function shovelMove(ch, u) {
-  const r1 = u * 2.2;
+  // scrape a wide patch of ground nearly bare and pile it all in one tidy spot
+  const r1 = u * 4.5;
   const L = Math.max(1, (ch.x - r1) | 0);
   const Rr = Math.min(W - 2, (ch.x + r1) | 0);
   let vol = 0;
   for (let i = L; i <= Rr; i++) {
     const oldD = drifts[i];
     if (oldD <= 0.5) continue;
-    const newD = oldD * 0.45;
+    const newD = oldD * 0.12;
     pileCtx.clearRect(i - 2, H - oldD - 12, 5, oldD - newD + 13);
     drifts[i] = newD;
     vol += oldD - newD;
     baseBand(i);
   }
-  depositSnow(ch.x + ch.dir * u * 3.2, u, vol);
+  depositSnow(ch.x + ch.dir * u * 2.6, u, vol);
 }
 
 // the word buried under snow? then everyone targets santa to get it cleared
@@ -1236,6 +1262,7 @@ function updateChar(ch, i, dt) {
         // wipe the whole blob column down to the packed surface, then repack soft
         pileCtx.clearRect(i - 1, H - oldD - 11, 3, oldD - newD + 12);
         drifts[i] = newD;
+        packed[i] = newD; // walking packs the snow down — packed snow no longer decays
         stamp(i, H - newD - 1, rand(1.4, 2.4));
       }
     }
@@ -1403,17 +1430,8 @@ function updateChar(ch, i, dt) {
     }
   } else if (ch.state === "pushBarrow") {
     moveKid(ch, 0.55, dt);
-    if (ch.load > 0 && Math.random() < dt * 0.3) {
-      // set the sledge down mid-haul and go play
-      depositSnow(ch.x, u, ch.load);
-      ch.load = 0;
-      sledge.f = ch.x / W;
-      ch.state = "play";
-      ch.playCount = 0;
-      ch.playT = rand(0.5, 1);
-      const [lo4, hi4] = kidBounds();
-      ch.goalX = rand(lo4, hi4);
-    } else if (!ch.moving) {
+    if (!ch.moving) {
+      // only unload once the sledge reaches the construction site — no mid-haul drops
       ch.state = "dumpBarrow";
       ch.timer = 0.6;
       depositSnow(ch.x, u, ch.load);
@@ -2373,6 +2391,7 @@ function rebuildScene() {
   resetFight();
 
   drifts = new Float32Array(W);
+  packed = new Float32Array(W);
   textTop = new Float32Array(W);
   textTop.fill(H);
   initStars();
@@ -2427,6 +2446,21 @@ function settleDrifts() {
   }
 }
 
+// exposed (unpacked) snow slowly sublimates; the packed core never decays
+function decaySnow(dt) {
+  const rate = 0.3; // px/s — gentle, just keeps the drifts from ballooning
+  for (let i = 1; i < W - 1; i++) {
+    if (drifts[i] <= packed[i] + 0.03) continue;
+    const oldD = drifts[i];
+    const newD = Math.max(packed[i], oldD - rate * dt);
+    if (newD < oldD) {
+      pileCtx.clearRect(i - 2, H - oldD - 1, 4, oldD - newD + 2);
+      drifts[i] = newD;
+      stamp(i, H - newD - 1, 1.5 + (i % 3) * 0.3); // keep the lowered surface textured
+    }
+  }
+}
+
 function settleTextTops() {
   // cap the fill rise so a line never bridges down to the next one
   const maxRise = Math.max(8, messageLineHeight * 0.22);
@@ -2465,6 +2499,7 @@ function loop(now) {
   }
   ctx.globalAlpha = 1;
 
+  drawTextSnowSurface();
   ctx.drawImage(pile, 0, 0);
   ctx.drawImage(treeCanvas, 0, 0);
   drawTreeLights(ctx, t);
@@ -2549,6 +2584,7 @@ function loop(now) {
   ctx.globalAlpha = 1;
 
   settleDrifts();
+  decaySnow(dt);
   settleTextTops();
   collapseText();
   requestAnimationFrame(loop);
