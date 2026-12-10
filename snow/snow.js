@@ -377,10 +377,7 @@ function snowmanX() {
   return Math.max(cx - tw * 1.35, H * 0.09);
 }
 
-function drawSnowman(c, x) {
-  const R = H * 0.04;
-  const baseY = H;
-
+function drawSnowFigure(c, x, baseY, R, decorate) {
   // three snowballs
   c.fillStyle = "#f4f7fc";
   c.beginPath(); c.arc(x, baseY - R, R, 0, Math.PI * 2); c.fill();
@@ -389,6 +386,8 @@ function drawSnowman(c, x) {
   // soft shading on the underside
   c.fillStyle = "rgba(185,200,228,0.35)";
   c.beginPath(); c.ellipse(x, baseY - R * 0.35, R * 0.85, R * 0.4, 0, 0, Math.PI); c.fill();
+
+  if (!decorate) return;
 
   // twig arms
   c.strokeStyle = "#6b4a2f";
@@ -446,10 +445,24 @@ function drawSnowman(c, x) {
   c.beginPath(); c.arc(x + R * 0.2, baseY - R * 5.0, R * 0.15, 0, Math.PI * 2); c.fill();
 }
 
+function drawSnowman(c, x) {
+  drawSnowFigure(c, x, H, H * 0.04, true);
+}
+
+function drawBuildSnowman(c) {
+  if (build.mode !== "build" || build.stage <= 0) return;
+  const scale = build.stage / build.patches;
+  const R = H * 0.038 * (0.3 + 0.7 * scale);
+  const col = Math.max(0, Math.min(W - 1, build.x | 0));
+  const baseY = H - (drifts[col] || 0);
+  drawSnowFigure(c, build.x, baseY, R, scale >= 0.98);
+}
+
 // steep or top-heavy piles slump: snow transfers from the peak to lower neighbors
 function collapseText() {
   const maxDiff = 5;
   const maxPile = H * 0.025;
+  const rowGap = messageLineHeight * 0.5; // never bridge across text lines
   for (let i = 0; i < 80; i++) {
     const x = 1 + randInt(W - 2);
     if (textTop[x] >= H) continue;
@@ -460,15 +473,17 @@ function collapseText() {
       stamp(x, textTop[x], rand(1, 2.2));
     }
     // left neighbor is the peak
-    if (textTop[x - 1] < H && textTop[x] - textTop[x - 1] > maxDiff) {
-      const move = (textTop[x] - textTop[x - 1]) * 0.12;
+    const dL = textTop[x] - textTop[x - 1];
+    if (textTop[x - 1] < H && dL > maxDiff && dL < rowGap) {
+      const move = dL * 0.12;
       textTop[x - 1] += move;
       textTop[x] -= move;
       stamp(x - 0.5, textTop[x], rand(1, 2.2));
     }
     // right neighbor is the peak
-    if (textTop[x + 1] < H && textTop[x + 1] - textTop[x] > maxDiff) {
-      const move = (textTop[x + 1] - textTop[x]) * 0.12;
+    const dR = textTop[x] - textTop[x + 1];
+    if (textTop[x + 1] < H && dR > maxDiff && dR < rowGap) {
+      const move = dR * 0.12;
       textTop[x + 1] += move;
       textTop[x] -= move;
       stamp(x + 0.5, textTop[x], rand(1, 2.2));
@@ -476,40 +491,65 @@ function collapseText() {
   }
 }
 
-// --- kids snowball fight ---
+// --- kids: snowball fights & snowman building ---
 const kidU = () => H * 0.012;
-const KID_SPEED = () => H * 0.05;
+const KID_SPEED = () => H * 0.055;
 const puffs = [];
 
 const kids = [
-  { x: 0, dir: 1, coat: "#2563eb", hat: "#fbbf24", state: "wander", timer: 0, goalX: 0, walk: 0, throwIn: 0, moving: false },
-  { x: 0, dir: -1, coat: "#dc2626", hat: "#4ade80", state: "wander", timer: 0, goalX: 0, walk: 0, throwIn: 0, moving: false },
+  { x: 0, dir: 1, coat: "#2563eb", hat: "#fbbf24", state: "wander", timer: 0, goalX: 0, walk: 0, throwIn: 0, moving: false, carrying: false },
+  { x: 0, dir: -1, coat: "#dc2626", hat: "#4ade80", state: "wander", timer: 0, goalX: 0, walk: 0, throwIn: 0, moving: false, carrying: false },
 ];
-const ball = { state: "held", owner: 0, x: 0, y: 0, t: 0, T: 0.9, from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
+const ball = { state: "held", owner: 0, x: 0, y: 0, t: 0, T: 0.9, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, hitSanta: false };
+const build = { mode: "fight", modeTimer: 18, throws: 0, throwsGoal: 6, x: 0, stage: 0, patches: 8 };
 
-function fightZones() {
-  const cx = W * 0.5;
-  const tw = H * 0.21;
-  const x2 = Math.min(cx + tw * 1.85, W - H * 0.06);
-  const x1 = Math.max(x2 - tw * 0.7, cx + tw * 0.9);
-  return { x1, x2 };
+function kidBounds() {
+  return [H * 0.05, W - H * 0.05];
 }
 
 function resetFight() {
-  const { x1, x2 } = fightZones();
-  kids[0].x = x1;
-  kids[1].x = x2;
+  kids[0].x = W * 0.62;
+  kids[1].x = W * 0.78;
   kids.forEach((k, i) => {
     k.state = "wander";
-    k.timer = rand(1, 2.5);
+    k.timer = rand(0.5, 1.5);
     k.goalX = k.x;
     k.walk = 0;
     k.moving = false;
-    k.throwIn = rand(1.5, 3) + i * 1.5;
+    k.carrying = false;
+    k.throwIn = rand(1, 2.5) + i * 1.5;
   });
   ball.state = "held";
   ball.owner = 0;
+  build.mode = "fight";
+  build.modeTimer = rand(14, 26);
+  build.throws = 0;
+  build.throwsGoal = randInt(4, 8);
   puffs.length = 0;
+}
+
+function startBuild() {
+  build.mode = "build";
+  build.x = rand(W * 0.12, W * 0.35);
+  build.stage = 0;
+  build.patches = randInt(6, 10);
+  ball.state = "held";
+  ball.owner = 0;
+  kids.forEach((k) => {
+    k.state = "toPile";
+    k.goalX = pickPileSpot();
+    k.carrying = false;
+    k.timer = 0;
+  });
+}
+
+function pickPileSpot() {
+  for (let i = 0; i < 8; i++) {
+    const x = rand(W * 0.06, W * 0.94);
+    const col = Math.max(0, Math.min(W - 1, x | 0));
+    if (drifts[col] > 1.5) return x;
+  }
+  return rand(W * 0.06, W * 0.94);
 }
 
 function handPos(kidX, dir, pose) {
@@ -520,12 +560,12 @@ function handPos(kidX, dir, pose) {
     : { x: kidX + dir * 1.7 * u, y: shoulderY - 0.2 * u };
 }
 
-function moveKid(k, targetX, speed, dt, bounds) {
+function moveKid(k, targetX, speed, dt) {
+  const [lo, hi] = kidBounds();
   const dx = targetX - k.x;
   if (Math.abs(dx) < 1) { k.moving = false; return; }
   const step = Math.sign(dx) * Math.min(speed * dt, Math.abs(dx));
-  k.x += step;
-  if (bounds) k.x = Math.max(bounds[0], Math.min(bounds[1], k.x));
+  k.x = Math.max(lo, Math.min(hi, k.x + step));
   k.walk += dt * 11;
   k.moving = true;
 }
@@ -641,82 +681,186 @@ function clearPulse(x) {
 
 function releaseBall(k) {
   const u = kidU();
-  const { x1, x2 } = fightZones();
   const other = kids[1 - kids.indexOf(k)];
-  // mostly miss: wide random offset, occasionally on target
-  let offset = rand(-4.5, 4.5) * u;
-  if (Math.random() < 0.25) offset = rand(-1.2, 1.2) * u;
-  const targetX = Math.max(x1 - 3 * u, Math.min(other.x + offset, x2 + 3 * u));
+  const [lo, hi] = kidBounds();
+  let targetX;
+  let toSanta = false;
+  // sometimes aim straight at santa, leading the flight
+  if (Math.random() < 0.25 && santa.x > -40 && santa.x < W + 40) {
+    targetX = santa.x + santa.dir * 60;
+    toSanta = true;
+  } else {
+    // mostly miss: wide random offset, occasionally on target
+    let offset = rand(-4.5, 4.5) * u;
+    if (Math.random() < 0.25) offset = rand(-1.2, 1.2) * u;
+    targetX = Math.max(lo, Math.min(other.x + offset, hi));
+  }
   const col = Math.max(0, Math.min(W - 1, targetX | 0));
   ball.from = handPos(k.x, k.dir, "throw");
-  ball.to = { x: targetX, y: H - drifts[col] - u * 0.4 };
+  ball.to = toSanta
+    ? { x: targetX, y: santaY(performance.now()) }
+    : { x: targetX, y: H - drifts[col] - u * 0.4 };
+  ball.hitSanta = toSanta;
   ball.t = 0;
-  ball.T = rand(0.7, 1.1);
+  ball.T = rand(0.45, 0.65); // fast and flat
   ball.state = "flying";
+  build.throws++;
   k.state = "wander";
-  k.timer = rand(1, 2);
+  k.timer = rand(0.8, 1.8);
   k.goalX = k.x;
-  k.throwIn = rand(2.5, 5);
+  k.throwIn = rand(2, 4);
+}
+
+function updateKidFight(k, i, other, dt, speed, u) {
+  const [lo, hi] = kidBounds();
+  // face the ball when it matters, otherwise the opponent
+  const faceX = ball.state === "landed" || ball.state === "falling" || k.state === "chase" ? ball.x : other.x;
+  k.dir = faceX >= k.x ? 1 : -1;
+
+  if (k.state === "wander") {
+    k.timer -= dt;
+    if (k.timer <= 0) {
+      k.goalX = rand(lo, hi);
+      k.timer = rand(2, 4);
+    }
+    moveKid(k, k.goalX, speed, dt);
+    if (i === ball.owner && ball.state === "held") {
+      k.throwIn -= dt;
+      if (k.throwIn <= 0) { k.state = "windup"; k.timer = 0.25; }
+    }
+  } else if (k.state === "windup") {
+    k.timer -= dt;
+    k.moving = false;
+    if (k.timer <= 0) releaseBall(k);
+  } else if (k.state === "chase") {
+    moveKid(k, ball.x, speed * 1.25, dt);
+    if (Math.abs(k.x - ball.x) < 0.8 * u) { k.state = "collect"; k.timer = 0.5; }
+  } else if (k.state === "collect") {
+    k.timer -= dt;
+    k.moving = false;
+    if (k.timer <= 0) {
+      ball.state = "held";
+      ball.owner = i;
+      k.throwIn = rand(1.5, 3.5);
+      k.state = "wander";
+      k.timer = rand(0.8, 1.8);
+      k.goalX = k.x;
+      clearPulse(k.x);
+      const col = Math.max(0, Math.min(W - 1, k.x | 0));
+      impactPuff(k.x, H - drifts[col] - u, 3);
+    }
+  }
+}
+
+function updateKidBuild(k, i, dt, speed, u) {
+  if (k.state === "toPile") {
+    k.dir = k.goalX >= k.x ? 1 : -1;
+    moveKid(k, k.goalX, speed, dt);
+    if (!k.moving) { k.state = "collect"; k.timer = 0.6; }
+  } else if (k.state === "collect") {
+    k.timer -= dt;
+    k.moving = false;
+    k.dir = build.x >= k.x ? 1 : -1;
+    if (k.timer <= 0) {
+      const col = Math.max(0, Math.min(W - 1, k.x | 0));
+      clearPulse(k.x);
+      impactPuff(k.x, H - drifts[col] - u, 3);
+      k.carrying = true;
+      k.state = "carry";
+      const side = i === 0 ? -1 : 1;
+      k.goalX = build.x + side * 2.4 * u;
+    }
+  } else if (k.state === "carry") {
+    k.dir = k.goalX >= k.x ? 1 : -1;
+    moveKid(k, k.goalX, speed * 0.8, dt);
+    if (!k.moving) { k.state = "addPatch"; k.timer = 0.5; }
+  } else if (k.state === "addPatch") {
+    k.timer -= dt;
+    k.moving = false;
+    k.dir = build.x >= k.x ? 1 : -1;
+    if (k.timer <= 0) {
+      k.carrying = false;
+      build.stage++;
+      const col = Math.max(0, Math.min(W - 1, build.x | 0));
+      impactPuff(build.x, H - drifts[col] - H * 0.03, 4);
+      if (build.stage >= build.patches) {
+        kids.forEach((kk, ii) => {
+          kk.state = "admire";
+          kk.timer = 3;
+          kk.carrying = false;
+          kk.goalX = build.x + (ii === 0 ? -1 : 1) * 2.6 * u;
+        });
+      } else {
+        k.state = "toPile";
+        k.goalX = pickPileSpot();
+      }
+    }
+  } else if (k.state === "admire") {
+    k.timer -= dt;
+    moveKid(k, k.goalX, speed, dt);
+    if (k.timer <= 0 && i === 0) {
+      // the snowman is done: another one, or back to the fight
+      if (Math.random() < 0.5) {
+        startBuild();
+      } else {
+        build.mode = "fight";
+        build.modeTimer = rand(14, 26);
+        build.throws = 0;
+        build.throwsGoal = randInt(4, 8);
+        ball.state = "held";
+        ball.owner = Math.random() < 0.5 ? 0 : 1;
+        kids.forEach((kk, ii) => {
+          kk.state = "wander";
+          kk.timer = rand(0.5, 1.5);
+          kk.goalX = kk.x;
+          kk.throwIn = rand(1, 2.5) + ii;
+        });
+      }
+    }
+  }
 }
 
 function updateFight(dt) {
   const u = kidU();
-  const { x1, x2 } = fightZones();
   const speed = KID_SPEED();
-  const bounds = [x1 - 3 * u, x2 + 3 * u];
+
+  if (build.mode === "fight") {
+    build.modeTimer -= dt;
+    if (build.modeTimer <= 0 || build.throws >= build.throwsGoal) startBuild();
+  }
 
   kids.forEach((k, i) => {
-    const other = kids[1 - i];
-    // face the ball when it matters, otherwise the opponent
-    const faceX = ball.state === "landed" || k.state === "chase" ? ball.x : other.x;
-    k.dir = faceX >= k.x ? 1 : -1;
-
-    if (k.state === "wander") {
-      k.timer -= dt;
-      if (k.timer <= 0) {
-        const z0 = i === 0 ? x1 - 2 * u : x2 - 2.5 * u;
-        const z1 = i === 0 ? x1 + 2.5 * u : x2 + 2 * u;
-        k.goalX = rand(z0, z1);
-        k.timer = rand(2, 4);
-      }
-      moveKid(k, k.goalX, speed, dt, bounds);
-      if (i === ball.owner && ball.state === "held") {
-        k.throwIn -= dt;
-        if (k.throwIn <= 0) { k.state = "windup"; k.timer = 0.35; }
-      }
-    } else if (k.state === "windup") {
-      k.timer -= dt;
-      k.moving = false;
-      if (k.timer <= 0) releaseBall(k);
-    } else if (k.state === "chase") {
-      moveKid(k, ball.x, speed * 1.25, dt, bounds);
-      if (Math.abs(k.x - ball.x) < 0.8 * u) { k.state = "collect"; k.timer = 0.5; }
-    } else if (k.state === "collect") {
-      k.timer -= dt;
-      k.moving = false;
-      if (k.timer <= 0) {
-        ball.state = "held";
-        ball.owner = i;
-        k.throwIn = rand(2, 4.5);
-        k.state = "wander";
-        k.timer = rand(1, 2);
-        k.goalX = k.x;
-        clearPulse(k.x);
-        const col = Math.max(0, Math.min(W - 1, k.x | 0));
-        impactPuff(k.x, H - drifts[col] - u, 3);
-      }
-    }
+    if (build.mode === "build") updateKidBuild(k, i, dt, speed, u);
+    else updateKidFight(k, i, kids[1 - i], dt, speed, u);
   });
+
+  if (build.mode !== "fight") return;
 
   if (ball.state === "flying") {
     ball.t += dt / ball.T;
     if (ball.t >= 1) {
       ball.t = 1;
-      const col = Math.max(0, Math.min(W - 1, ball.to.x | 0));
-      ball.x = ball.to.x;
+      if (ball.hitSanta) {
+        impactPuff(ball.to.x, ball.to.y, 8);
+        ball.x = ball.to.x;
+        ball.y = ball.to.y;
+        ball.state = "falling";
+      } else {
+        const col = Math.max(0, Math.min(W - 1, ball.to.x | 0));
+        ball.x = ball.to.x;
+        ball.y = H - drifts[col] - u * 0.3;
+        ball.state = "landed";
+        impactPuff(ball.x, ball.y, 6);
+        clearPulse(ball.x);
+      }
+    }
+  } else if (ball.state === "falling") {
+    ball.y += H * 0.6 * dt;
+    const col = Math.max(0, Math.min(W - 1, ball.x | 0));
+    if (ball.y >= H - drifts[col] - u * 0.3) {
       ball.y = H - drifts[col] - u * 0.3;
       ball.state = "landed";
-      impactPuff(ball.x, ball.y, 6);
+      impactPuff(ball.x, ball.y, 4);
       clearPulse(ball.x);
     }
   }
@@ -732,6 +876,7 @@ function updateFight(dt) {
 }
 
 function drawBall(c) {
+  if (build.mode !== "fight") return;
   const u = kidU();
   let bx, by;
   if (ball.state === "held") {
@@ -742,7 +887,7 @@ function drawBall(c) {
     bx = hp.x; by = hp.y;
   } else if (ball.state === "flying") {
     bx = ball.from.x + (ball.to.x - ball.from.x) * ball.t;
-    by = ball.from.y + (ball.to.y - ball.from.y) * ball.t - Math.sin(Math.PI * ball.t) * H * 0.05;
+    by = ball.from.y + (ball.to.y - ball.from.y) * ball.t - Math.sin(Math.PI * ball.t) * H * 0.02;
   } else {
     bx = ball.x; by = ball.y;
   }
@@ -755,10 +900,21 @@ function drawBall(c) {
 function drawFight(c, t, dt) {
   updateFight(dt);
   clearSnowZone(dt);
+  drawBuildSnowman(c);
 
+  const u = kidU();
   kids.forEach((k) => {
-    const pose = k.state === "windup" ? "throw" : k.state === "collect" ? "catch" : "walk";
+    let pose = "walk";
+    if (k.state === "windup") pose = "throw";
+    else if (k.state === "collect" || k.state === "carry" || k.state === "addPatch") pose = "catch";
     drawKid(c, k.x, k.dir, k.coat, k.hat, pose, k.walk, k.moving);
+    if (k.carrying) {
+      const hp = handPos(k.x, k.dir, "catch");
+      c.fillStyle = "#ffffff";
+      c.beginPath();
+      c.arc(hp.x + k.dir * u * 0.3, hp.y, u * 0.4, 0, Math.PI * 2);
+      c.fill();
+    }
   });
   drawBall(c);
 
