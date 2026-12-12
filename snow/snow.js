@@ -639,7 +639,10 @@ function drawTextSnow() {
       // a flourish tip gets a shallow dusting, a full stroke the real cap — no blobs
       const maxD = first ? 10 : 8;
       const depth = Math.min(maxD, Math.max(2, h - 2));
-      const surface = first ? Math.min(sm[x], top - depth) : top - depth;
+      // clamp to this glyph's own top: sm[x] can come from snow resting on an
+      // upper line, and min() would stretch a solid column down to this glyph
+      // (the instant "line to the bottom") instead of a cap that rests on it
+      const surface = first ? Math.max(sm[x], top - depth) : top - depth;
       const bot = top + 2;
       if (bot > surface) pileCtx.fillRect(x, surface, 1, bot - surface);
       if (h >= 6) {
