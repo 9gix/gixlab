@@ -576,10 +576,21 @@ function drawBuildSnowman(c, dt) {
 // relaxes toward the angle of repose (slumping off peaks into the hollows) and
 // never rises so high that one line bridges down to the next. Pure heightfield —
 // no pixel stamping, so nothing can glitch against the renderer.
-function relaxTextSnow() {
+function relaxTextSnow(dt) {
   // keep the resting layer thin: a tall rise lets snow float above the glyphs
   // and read as a slab stuck in the air instead of a dusting that settles on them
-  const maxRise = Math.max(6, messageLineHeight * 0.09);
+  const maxRise = Math.max(3, messageLineHeight * 0.035);
+  // sublimation: the layer slowly sinks back onto the glyphs. Without this loss
+  // term the continuous flake fall + relaxation just piles snow up to the cap and
+  // leaves it perched there (the "floats upward and gets stuck" artefact).
+  const sink = Math.min(1, dt * 0.6);
+  for (let x = 0; x < W; x++) {
+    if (textTop[x] >= H) continue;
+    if (textTop[x] < letterTop[x]) {
+      textTop[x] += (letterTop[x] - textTop[x]) * sink;
+      if (letterTop[x] - textTop[x] < 0.05) textTop[x] = letterTop[x];
+    }
+  }
   // slump hard enough to track steep strokes: a tall letter's side drops many px
   // in a column or two, and a weak relaxation leaves the snow perched mid-air.
   // Bias downward (gravity) so peaks shed faster than hollows fill.
@@ -642,7 +653,7 @@ function drawTextSnow() {
       if (h < 3) continue; // hairline fragment — too small to hold snow
       // depth scales with the feature (angle of repose on a thin twig vs a branch):
       // a flourish tip gets a shallow dusting, a full stroke the real cap — no blobs
-      const maxD = first ? 10 : 8;
+      const maxD = first ? 7 : 6;
       const depth = Math.min(maxD, Math.max(2, h - 2));
       // clamp to this glyph's own top: sm[x] can come from snow resting on an
       // upper line, and min() would stretch a solid column down to this glyph
@@ -653,9 +664,9 @@ function drawTextSnow() {
       if (h >= 6) {
         // soft stepped rim so the cap edge reads as settled snow, not a slab
         pileCtx.globalAlpha = 0.5;
-        pileCtx.fillRect(x, surface - 2, 1, 2);
+        pileCtx.fillRect(x, surface - 1, 1, 1);
         pileCtx.globalAlpha = 0.25;
-        pileCtx.fillRect(x, surface - 3, 1, 1);
+        pileCtx.fillRect(x, surface - 2, 1, 1);
         pileCtx.globalAlpha = 1;
       }
       first = false;
@@ -2577,7 +2588,7 @@ function loop(now) {
 
   settleDrifts();
   decaySnow(dt);
-  relaxTextSnow();
+  relaxTextSnow(dt);
   requestAnimationFrame(loop);
 }
 
