@@ -613,6 +613,10 @@ function relaxTextSnow(dt) {
     if (textTop[x] >= H) continue;
     const minTop = letterTop[x] - maxRise;
     if (textTop[x] < minTop) textTop[x] = minTop;
+    // ...and never sink below the topmost glyph: with two text lines the
+    // relaxation averages line-1 snow (~y70) with line-2 snow (~y200) and drags
+    // a shelf into the empty gap between them — clamp it back onto the glyph
+    else if (textTop[x] > letterTop[x]) textTop[x] = letterTop[x];
   }
 }
 
