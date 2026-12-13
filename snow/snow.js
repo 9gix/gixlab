@@ -580,7 +580,10 @@ function relaxTextSnow() {
   // keep the resting layer thin: a tall rise lets snow float above the glyphs
   // and read as a slab stuck in the air instead of a dusting that settles on them
   const maxRise = Math.max(6, messageLineHeight * 0.09);
-  for (let pass = 0; pass < 2; pass++) {
+  // slump hard enough to track steep strokes: a tall letter's side drops many px
+  // in a column or two, and a weak relaxation leaves the snow perched mid-air.
+  // Bias downward (gravity) so peaks shed faster than hollows fill.
+  for (let pass = 0; pass < 5; pass++) {
     for (let x = 1; x < W - 1; x++) {
       if (textTop[x] >= H) continue;
       const l = textTop[x - 1], r = textTop[x + 1];
@@ -590,8 +593,8 @@ function relaxTextSnow() {
       else if (r < H) target = r;
       else continue;
       const diff = target - textTop[x];
-      if (diff > 0.2) textTop[x] += diff * 0.25;
-      else if (diff < -0.2) textTop[x] += diff * 0.25;
+      if (diff > 0.2) textTop[x] += diff * 0.45;       // slide down off the peak
+      else if (diff < -0.2) textTop[x] += diff * 0.18; // fill a hollow, slower
     }
   }
   // cap the rise so a line never bridges down to the next one
