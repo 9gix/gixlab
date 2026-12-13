@@ -577,7 +577,9 @@ function drawBuildSnowman(c, dt) {
 // never rises so high that one line bridges down to the next. Pure heightfield —
 // no pixel stamping, so nothing can glitch against the renderer.
 function relaxTextSnow() {
-  const maxRise = Math.max(8, messageLineHeight * 0.22);
+  // keep the resting layer thin: a tall rise lets snow float above the glyphs
+  // and read as a slab stuck in the air instead of a dusting that settles on them
+  const maxRise = Math.max(6, messageLineHeight * 0.09);
   for (let pass = 0; pass < 2; pass++) {
     for (let x = 1; x < W - 1; x++) {
       if (textTop[x] >= H) continue;
