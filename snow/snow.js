@@ -175,7 +175,7 @@ function wrapText(context, text, x, y, maxWidth, lineHeight) {
 }
 
 function fillTextMultiLine(context, text, x, y, maxWidth, lineHeight) {
-  text.split("\\n").forEach((paragraph) => {
+  text.split(/\n|\\n/).forEach((paragraph) => {
     y = wrapText(context, paragraph, x, y, maxWidth, lineHeight) + lineHeight;
   });
   return y;
@@ -1491,13 +1491,11 @@ function updateChar(ch, i, dt) {
   } else if (ch.state === "toSledge") {
     moveKid(ch, 1, dt);
     if (!ch.moving) {
-      // find the tallest pile near the sledge — only worth it if it's high
-      const reach = kidU() * ch.scale * 12;
-      const sx = sledge.f * W;
+      // find the tallest pile anywhere — searching only near the sledge left it
+      // parked on flat ground and sliding almost never happened; the kid now
+      // drags the sledge to the hill instead
       let peak = -1, pd = H * 0.03;
-      const c0 = Math.max(1, (sx - reach) | 0);
-      const c1 = Math.min(W - 2, (sx + reach) | 0);
-      for (let i = c0; i <= c1; i++) {
+      for (let i = 1; i < W - 1; i++) {
         if (drifts[i] > pd) { pd = drifts[i]; peak = i; }
       }
       if (peak >= 0) {
@@ -2473,12 +2471,24 @@ function settleDrifts() {
       baseBand(x);
     }
   }
+  // cap the piles: snow can't drain past the canvas edge, so boundary drifts
+  // would otherwise keep growing forever (flake-landing spread feeds them)
+  const cap = H * 0.15;
+  for (let x = 0; x < W; x++) {
+    if (drifts[x] > cap) {
+      const oldD = drifts[x];
+      drifts[x] = cap;
+      pileCtx.clearRect(x - 2, H - oldD - 1, 4, oldD - cap + 2);
+      baseBand(x);
+      stamp(x, H - cap - 1, 1.5 + (x % 3) * 0.3);
+    }
+  }
 }
 
 // exposed (unpacked) snow slowly sublimates; the packed core never decays
 function decaySnow(dt) {
   const rate = 0.3; // px/s — gentle, just keeps the drifts from ballooning
-  for (let i = 1; i < W - 1; i++) {
+  for (let i = 0; i < W; i++) {
     if (drifts[i] <= packed[i] + 0.03) continue;
     const oldD = drifts[i];
     const newD = Math.max(packed[i], oldD - rate * dt);
